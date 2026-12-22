@@ -136,7 +136,7 @@ export function FoodActivitiesShowcase({
 }: {
   data: PublicFoodActivitiesData;
 }) {
-  const [activeTab, setActiveTab] = useState<PublicTabKey>("food");
+  const [activeTab, setActiveTab] = useState<PublicTabKey>("games");
   const [gameCategoryFilter, setGameCategoryFilter] = useState<
     "ALL" | GameCategory
   >("ALL");
@@ -178,9 +178,9 @@ export function FoodActivitiesShowcase({
     label: string;
     Icon: typeof Utensils;
   }> = [
-    { key: "food", label: "খাবারের মেনু", Icon: Utensils },
     { key: "games", label: "খেলাধুলা", Icon: Trophy },
     { key: "activities", label: "বিশেষ আয়োজন", Icon: Sparkles },
+    { key: "food", label: "খাবারের মেনু", Icon: Utensils },
     { key: "schedule", label: "সময়সূচি", Icon: Clock },
   ];
 
