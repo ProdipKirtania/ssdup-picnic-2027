@@ -44,8 +44,9 @@
 ## ৩. লাইভ Supabase PostgreSQL ও Vercel ডিপ্লয়মেন্ট গাইড
 
 1. **Supabase প্রোজেক্ট তৈরি ও SQL মাইগ্রেশন রান করুন (সঠিক ক্রম):**
-   Supabase SQL Editor অথবা CLI দিয়ে `supabase/migrations/` ফোল্ডারের ফাইলগুলো পরপর রান করুন:
+   Supabase SQL Editor অথবা CLI দিয়ে প্রথমে `001`, তারপর `supabase/seed.sql`, এবং এরপর `002` থেকে `018` পর্যন্ত ফাইলগুলো পরপর রান করুন:
    - `001_phase1_foundation.sql`
+   - **`supabase/seed.sql`** *(অবশ্যই `004`–`018`-এর আগে রান করতে হবে, যাতে `events` রো ও ফি-স্ট্রাকচার তৈরি হয়)*
    - `002_phase2_admin_finance.sql`
    - `003_phase3_tickets_qr_print.sql`
    - `004_committee_showcase.sql`
@@ -62,13 +63,14 @@
    - `015_phase_d_qr_stickers.sql`
    - `016_phase_e_raffle_draw.sql`
    - `017_committee_member_phone.sql`
+   - `018_supabase_repair_and_extensions_path.sql`
 
 2. **অ্যাডমিন / কমিটি / স্বেচ্ছাসেবক ইউজার তৈরি:**
    Supabase Authentication-এ ইউজার তৈরি করে `public.users` টেবিলে সংশ্লিষ্ট `role_code` (`SUPER_ADMIN`, `COMMITTEE`, `VOLUNTEER`) ও `permissions` অ্যারে যুক্ত করুন।
 
 3. **এনভায়রনমেন্ট ভ্যারিয়েবল (`USE_LOCAL_MOCK=false`):**
    Vercel / প্রোডাকশন পরিবেশে নিচের ভ্যারিয়েবলগুলো সেট করুন:
-   - `NEXT_PUBLIC_APP_URL` (যেমন `https://picnic.ssdup.org`)
+   - `NEXT_PUBLIC_SITE_URL` (যেমন `https://picnic.ssdup.org`)
    - `USE_LOCAL_MOCK=false`
    - `NEXT_PUBLIC_SUPABASE_URL`
    - `NEXT_PUBLIC_SUPABASE_ANON_KEY`
