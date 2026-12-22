@@ -300,45 +300,101 @@ export function CommitteeShowcase({
                       )
                     ) : isDepartments ? (
                       /* 10 DEPARTMENTS GRID (Level 2) */
-                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                      <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-3">
                         {group.departments.map((dept) => (
-                          <button
+                          <div
                             key={dept.id}
-                            type="button"
-                            onClick={() => setSelectedDept(dept)}
                             data-testid="department-card"
-                            className="group flex min-h-[120px] flex-col justify-between rounded-2xl border border-[#78A98B]/30 bg-[#FFF8E9]/60 p-4 text-left transition-all hover:-translate-y-0.5 hover:border-[#286B50] hover:bg-[#DFF0E3]/50 hover:shadow-md"
+                            className="flex min-h-[140px] flex-col justify-between rounded-2xl border border-[#78A98B]/35 bg-[#FFF8E9]/60 p-4 text-left transition-all hover:border-[#286B50] hover:shadow-md"
                           >
                             <div>
-                              <div className="flex items-start justify-between gap-2">
-                                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#286B50] text-[#F5C65D] transition-colors group-hover:bg-[#1E533E]">
-                                  <DepartmentIcon iconKey={dept.icon_key} />
-                                </span>
-                                <span
-                                  className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
-                                    dept.members.length > 0
-                                      ? "bg-[#DFF0E3] text-[#286B50]"
-                                      : "bg-white text-[#26352D]/70 ring-1 ring-[#78A98B]/40"
-                                  }`}
-                                >
-                                  {dept.members.length > 0
-                                    ? `${toBengaliDigits(dept.members.length)} জন সদস্য`
-                                    : "সদস্য যুক্ত হবে"}
-                                </span>
-                              </div>
-                              <h4 className="mt-3 text-sm font-bold leading-snug text-[#286B50] sm:text-base">
-                                {dept.name_bn}
-                              </h4>
-                              <p className="mt-1 line-clamp-2 text-xs text-[#26352D]/75">
-                                {dept.description_bn}
-                              </p>
+                              <button
+                                type="button"
+                                onClick={() => setSelectedDept(dept)}
+                                className="group w-full text-left focus:outline-none"
+                              >
+                                <div className="flex items-start justify-between gap-2">
+                                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#286B50] text-[#F5C65D] transition-colors group-hover:bg-[#1E533E]">
+                                    <DepartmentIcon iconKey={dept.icon_key} />
+                                  </span>
+                                  <span
+                                    className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+                                      dept.members.length > 0
+                                        ? "bg-[#DFF0E3] text-[#286B50]"
+                                        : "bg-white text-[#26352D]/70 ring-1 ring-[#78A98B]/40"
+                                    }`}
+                                  >
+                                    {dept.members.length > 0
+                                      ? `${toBengaliDigits(dept.members.length)} জন সদস্য`
+                                      : "সদস্য যুক্ত হবে"}
+                                  </span>
+                                </div>
+                                <h4 className="mt-3 text-sm font-bold leading-snug text-[#286B50] group-hover:underline sm:text-base">
+                                  {dept.name_bn}
+                                </h4>
+                                <p className="mt-1 line-clamp-2 text-xs text-[#26352D]/75">
+                                  {dept.description_bn}
+                                </p>
+                              </button>
+
+                              {/* Directly Visible Department Members (Click photo/name for Detail Profile) */}
+                              {dept.members.length > 0 && (
+                                <div className="mt-3 space-y-1.5 border-t border-[#78A98B]/20 pt-2.5">
+                                  {dept.members.map((dm) => (
+                                    <div
+                                      key={dm.assignment_id}
+                                      className="flex items-center justify-between gap-1.5 rounded-xl border border-[#78A98B]/25 bg-white/95 p-1.5 shadow-2xs transition-colors hover:border-[#286B50] hover:bg-[#DFF0E3]/45"
+                                    >
+                                      <button
+                                        type="button"
+                                        onClick={() => setSelectedMember(dm.member)}
+                                        data-testid="dept-member-trigger"
+                                        aria-label={`${dm.member.name_bn}-এর বিস্তারিত প্রোফাইল দেখুন`}
+                                        className="group/member flex min-h-[44px] min-w-0 flex-1 items-center gap-2.5 text-left"
+                                      >
+                                        <MemberAvatar
+                                          src={dm.member.photo_url}
+                                          alt={dm.member.name_bn}
+                                          sizeClass="h-10 w-10 ring-2 ring-[#DFF0E3] group-hover/member:ring-[#286B50]"
+                                        />
+                                        <div className="min-w-0 flex-1">
+                                          <p className="truncate text-xs font-bold text-[#26352D] group-hover/member:text-[#286B50] sm:text-sm">
+                                            {dm.member.name_bn}
+                                          </p>
+                                          <p className="truncate text-[11px] font-medium text-[#286B50]/85">
+                                            {dm.role_label_bn}
+                                            {dm.member.designation_bn
+                                              ? ` • ${dm.member.designation_bn}`
+                                              : ""}
+                                          </p>
+                                        </div>
+                                      </button>
+
+                                      {dm.member.phone && (
+                                        <a
+                                          href={formatDialHref(dm.member.phone)}
+                                          aria-label={`${dm.member.name_bn}-কে কল করুন (${dm.member.phone})`}
+                                          title={`কল করুন: ${dm.member.phone}`}
+                                          className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-[#DFF0E3] text-[#286B50] transition-colors hover:bg-[#286B50] hover:text-white"
+                                        >
+                                          <Phone className="h-4 w-4" />
+                                        </a>
+                                      )}
+                                    </div>
+                                  ))}
+                                </div>
+                              )}
                             </div>
 
-                            <div className="mt-3 flex items-center justify-between border-t border-[#78A98B]/20 pt-2 text-[11px] font-bold text-[#286B50]">
-                              <span>দায়িত্ব ও সদস্য দেখুন</span>
+                            <button
+                              type="button"
+                              onClick={() => setSelectedDept(dept)}
+                              className="mt-3 flex min-h-[40px] w-full items-center justify-between border-t border-[#78A98B]/20 pt-2 text-[11px] font-bold text-[#286B50] hover:underline"
+                            >
+                              <span>দায়িত্ব ও বিস্তারিত দেখুন</span>
                               <span aria-hidden="true">→</span>
-                            </div>
-                          </button>
+                            </button>
+                          </div>
                         ))}
                       </div>
                     ) : group.members.length === 0 ? (
