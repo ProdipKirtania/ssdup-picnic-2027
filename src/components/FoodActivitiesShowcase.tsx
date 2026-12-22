@@ -489,9 +489,36 @@ export function FoodActivitiesShowcase({
         })}
       </div>
 
-      {/* TAB 1: FOOD MENU */}
+      {/* TAB: FOOD MENU */}
       {activeTab === "food" && (
         <div role="tabpanel" className="space-y-5">
+          {/* Illustrated Picnic Feast Banner */}
+          <div className="grid grid-cols-1 items-center gap-4 overflow-hidden rounded-3xl border border-[#78A98B]/40 bg-gradient-to-br from-white via-[#FFF8E9] to-[#DFF0E3]/60 p-4 shadow-sm sm:grid-cols-12 sm:p-5">
+            <div className="sm:col-span-5">
+              <div className="relative mx-auto h-44 w-full max-w-[260px] overflow-hidden rounded-2xl border border-[#78A98B]/25 bg-white p-2 shadow-xs sm:h-48">
+                <Image
+                  src="/images/illustrations/picnic-feast-buffet.png"
+                  alt="সার্বজনীন আনন্দ ভ্রমণ ২০২৭ প্রীতিভোজ ও খাবার আয়োজন"
+                  fill
+                  sizes="(max-width: 640px) 260px, 260px"
+                  className="object-contain p-1"
+                />
+              </div>
+            </div>
+            <div className="space-y-2 text-center sm:col-span-7 sm:text-left">
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-[#F5C65D]/45 px-3 py-1 text-xs font-bold text-[#26352D]">
+                <Utensils className="h-3.5 w-3.5 text-[#286B50]" />
+                <span>সকালের নাশতা, প্রীতিভোজ ও বিকেলের নাশতা</span>
+              </span>
+              <h3 className="text-lg font-bold text-[#286B50] sm:text-xl">
+                দিনব্যাপী স্বাস্থ্যসম্মত ও সুস্বাদু আপ্যায়ন
+              </h3>
+              <p className="text-xs leading-relaxed text-[#26352D]/85 sm:text-sm">
+                পরিবার ও প্রিয়জনদের সবার পছন্দ অনুযায়ী সকালের নাশতা, দুপুরের আমিষ ও নিরামিষ আলাদা প্রীতিভোজ এবং বিকেলের হালকা নাশতার পরিচ্ছন্ন ব্যবস্থা।
+              </p>
+            </div>
+          </div>
+
           {/* Breakfast & Afternoon Snacks */}
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
             {/* Breakfast */}
@@ -738,9 +765,36 @@ export function FoodActivitiesShowcase({
         </div>
       )}
 
-      {/* TAB 2: SPORTS & GAMES */}
+      {/* TAB: SPORTS & GAMES */}
       {activeTab === "games" && (
         <div role="tabpanel" className="space-y-5">
+          {/* Illustrated Sports & Cultural Joy Banner */}
+          <div className="grid grid-cols-1 items-center gap-4 overflow-hidden rounded-3xl border border-[#78A98B]/40 bg-gradient-to-br from-white via-[#FFF8E9] to-[#DFF0E3]/65 p-4 shadow-sm sm:grid-cols-12 sm:p-5">
+            <div className="sm:col-span-5">
+              <div className="relative mx-auto h-44 w-full max-w-[260px] overflow-hidden rounded-2xl border border-[#78A98B]/25 bg-white p-2 shadow-xs sm:h-48">
+                <Image
+                  src="/images/illustrations/games-cultural-joy.png"
+                  alt="দড়ি টানাটানি, শিশুদের খেলা ও সাংস্কৃতিক আনন্দ"
+                  fill
+                  sizes="(max-width: 640px) 260px, 260px"
+                  className="object-contain p-1"
+                />
+              </div>
+            </div>
+            <div className="space-y-2 text-center sm:col-span-7 sm:text-left">
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-[#DFF0E3] px-3 py-1 text-xs font-bold text-[#286B50]">
+                <Trophy className="h-3.5 w-3.5" />
+                <span>সবুজ মাঠে সবার অংশগ্রহণ</span>
+              </span>
+              <h3 className="text-lg font-bold text-[#286B50] sm:text-xl">
+                শিশু, বড় ও পারিবারিক ক্রীড়া প্রতিযোগিতা
+              </h3>
+              <p className="text-xs leading-relaxed text-[#26352D]/85 sm:text-sm">
+                দড়ি টানাটানি, বিস্কুট দৌড়, চকলেট দৌড়, মিউজিক্যাল চেয়ার ও দম্পতি/পারিবারিক খেলায় বিজয়ীদের জন্য থাকছে আকর্ষণীয় পুরস্কার।
+              </p>
+            </div>
+          </div>
+
           {/* Category Filter Chips */}
           <div className="flex flex-wrap gap-2">
             {(
@@ -808,20 +862,31 @@ export function FoodActivitiesShowcase({
         </div>
       )}
 
-      {/* TAB 3: ENTERTAINMENT & SPECIAL ACTIVITIES */}
+      {/* TAB: ENTERTAINMENT & SPECIAL ACTIVITIES */}
       {activeTab === "activities" && (
         <div role="tabpanel" className="space-y-4">
-          <div className="flex items-center gap-3 rounded-2xl border border-[#78A98B]/40 bg-white px-4 py-3 shadow-xs">
-            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#F5C65D]/40 text-[#286B50]">
-              <PartyPopper className="h-5 w-5" />
-            </span>
-            <div>
-              <h3 className="text-base font-bold text-[#286B50]">
-                বিশেষ বিনোদন, সাংস্কৃতিক ও র‍্যাফল আয়োজন
-              </h3>
-              <p className="text-xs text-slate-600">
-                দিনব্যাপী মঞ্চ, ফটো বুথ, কিডস কর্নার, ওপেন মাইক ও আকর্ষণীয় র‍্যাফল ড্র
-              </p>
+          <div className="flex flex-col gap-3 rounded-3xl border border-[#78A98B]/40 bg-gradient-to-r from-white via-[#FFF8E9] to-[#DFF0E3]/55 p-4 shadow-xs sm:flex-row sm:items-center">
+            <div className="relative h-24 w-24 shrink-0 self-center overflow-hidden rounded-2xl border border-[#78A98B]/30 bg-white p-1.5 sm:self-auto">
+              <Image
+                src="/images/illustrations/games-cultural-joy.png"
+                alt="সাংস্কৃতিক অনুষ্ঠান ও আনন্দ আড্ডা"
+                fill
+                sizes="96px"
+                className="object-contain p-0.5"
+              />
+            </div>
+            <div className="flex items-start gap-3 text-center sm:text-left">
+              <span className="hidden h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#F5C65D]/40 text-[#286B50] sm:flex">
+                <PartyPopper className="h-5 w-5" />
+              </span>
+              <div>
+                <h3 className="text-base font-bold text-[#286B50] sm:text-lg">
+                  বিশেষ বিনোদন, সাংস্কৃতিক ও র‍্যাফল আয়োজন
+                </h3>
+                <p className="mt-0.5 text-xs text-slate-600 sm:text-sm">
+                  দিনব্যাপী মঞ্চ, গান-বাজনা, ফটো বুথ, কিডস কর্নার, ওপেন মাইক ও আকর্ষণীয় র‍্যাফল ড্র
+                </p>
+              </div>
             </div>
           </div>
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2">

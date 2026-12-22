@@ -77,15 +77,15 @@ export default async function LandingPage() {
       />
 
       <main>
-        {/* 1, 2, 3, 4, 16: Minimal Nature Hero with Photography & Inspirational Bengali Quote */}
-        <section className="relative overflow-hidden bg-gradient-to-b from-[#FFF8E9] via-[#FFF8E9] to-[#DFF0E3]/70 pb-14 pt-6 sm:pb-20 sm:pt-10">
+        {/* 1, 2, 3, 4, 16: Minimal Nature Hero with Bus Illustration (1st Viewport) & Venue Strip */}
+        <section className="relative overflow-hidden bg-gradient-to-b from-[#FFF8E9] via-[#FFF8E9] to-[#DFF0E3]/70 pb-14 pt-4 sm:pb-20 sm:pt-10">
           <div className="pointer-events-none absolute -right-16 -top-16 h-64 w-64 rounded-full bg-[#DFF0E3] blur-3xl" />
           <div className="pointer-events-none absolute -left-16 top-20 h-56 w-56 rounded-full bg-[#F5C65D]/25 blur-3xl" />
 
           <div className="relative mx-auto max-w-5xl px-4 sm:px-6">
-            <div className="grid grid-cols-1 items-center gap-7 lg:grid-cols-12 lg:gap-10">
+            <div className="grid grid-cols-1 items-center gap-6 lg:grid-cols-12 lg:gap-10">
               {/* Left Column: Text, Inspirational Quote, Date/Venue, Countdown, CTAs */}
-              <div className="flex flex-col items-center text-center lg:col-span-7 lg:items-start lg:text-left">
+              <div className="order-2 flex flex-col items-center text-center lg:order-1 lg:col-span-7 lg:items-start lg:text-left">
                 <div className="inline-flex items-center gap-2.5 rounded-full border border-[#286B50]/15 bg-white px-3.5 py-1.5 shadow-sm">
                   <OrganizerLogo src={logoSrc} size={32} className="p-0" />
                   <span className="text-xs font-bold text-[#286B50] sm:text-sm">
@@ -165,24 +165,50 @@ export default async function LandingPage() {
                 </div>
               </div>
 
-              {/* Right Column: Hero Nature Picnic Photography */}
-              <div className="lg:col-span-5">
-                <div className="relative overflow-hidden rounded-3xl border-4 border-white bg-[#DFF0E3] shadow-lg">
-                  <Image
-                    src={settings.hero_cover_url || "/images/apon-bhubon/hero-cover.jpg"}
-                    alt="আপন ভুবন পিকনিক স্পট"
-                    width={960}
-                    height={540}
-                    priority
-                    className="h-56 w-full object-cover sm:h-72 lg:h-[380px]"
-                  />
-                  <div className="flex items-center justify-between gap-2 bg-white/95 px-4 py-3 text-xs font-semibold text-[#286B50]">
+              {/* Right Column: Featured SSDuP Picnic Bus Illustration (1st Viewport) + Live Venue Strip */}
+              <div className="order-1 lg:order-2 lg:col-span-5">
+                <div className="relative overflow-hidden rounded-3xl border-4 border-white bg-gradient-to-b from-[#DFF0E3]/70 via-[#FFF8E9] to-white shadow-xl shadow-[#286B50]/10">
+                  <div className="flex items-center justify-between gap-2 border-b border-[#286B50]/10 bg-white/90 px-4 py-2.5 text-xs font-bold text-[#286B50]">
                     <span className="inline-flex items-center gap-1.5">
                       <Leaf className="h-4 w-4 text-[#286B50]" />
-                      <span>আপন ভুবন, পুবাইল, গাজীপুর</span>
+                      <span>আনন্দ যাত্রা শুরু সকাল ৭:৩০</span>
                     </span>
-                    <span className="rounded-full bg-[#DFF0E3] px-2.5 py-0.5 font-bold text-[#286B50]">
-                      সারা দিনব্যাপী উৎসব
+                    <span className="rounded-full bg-[#F5C65D]/45 px-2.5 py-0.5 text-[11px] font-bold text-[#1B4936]">
+                      SSDuP পিকনিক ২০২৭
+                    </span>
+                  </div>
+
+                  <div className="px-3 py-2 sm:p-4">
+                    <Image
+                      src="/images/illustrations/picnic-bus-2027.png"
+                      alt="SSDuP সার্বজনীন আনন্দ ভ্রমণ ২০২৭ পিকনিক বাস"
+                      width={800}
+                      height={800}
+                      priority
+                      className="mx-auto h-44 w-full object-contain sm:h-64 lg:h-[310px]"
+                    />
+                  </div>
+
+                  <div className="flex items-center justify-between gap-3 border-t border-[#286B50]/10 bg-white/95 px-3.5 py-2.5 text-xs font-semibold text-[#286B50]">
+                    <div className="flex min-w-0 items-center gap-2.5">
+                      <Image
+                        src={settings.hero_cover_url || "/images/apon-bhubon/hero-cover.jpg"}
+                        alt="আপন ভুবন পিকনিক স্পট"
+                        width={96}
+                        height={64}
+                        className="h-10 w-14 shrink-0 rounded-lg border border-[#78A98B]/40 object-cover"
+                      />
+                      <div className="min-w-0">
+                        <p className="truncate font-bold text-[#286B50]">
+                          আপন ভুবন, পুবাইল, গাজীপুর
+                        </p>
+                        <p className="truncate text-[11px] text-[#286B50]/75">
+                          প্রকৃতি ও পারিবারিক মিলনমেলা
+                        </p>
+                      </div>
+                    </div>
+                    <span className="shrink-0 rounded-full bg-[#DFF0E3] px-2.5 py-1 text-[11px] font-bold text-[#286B50]">
+                      দিনব্যাপী উৎসব
                     </span>
                   </div>
                 </div>
