@@ -2,7 +2,11 @@ import crypto from "crypto";
 import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
 import { hasAnyPermission, hasFinancialAccess, isSuperAdmin } from "@/lib/auth/rbac";
-import { getSupabaseServerClient, isSupabaseConfigured } from "@/lib/supabase/server";
+import {
+  getSupabaseAuthClient,
+  getSupabaseServerClient,
+  isSupabaseConfigured,
+} from "@/lib/supabase/server";
 import type { AdminPermission, AdminSessionUser, UserRole } from "@/types/admin";
 
 export const SESSION_COOKIE_NAME = "ssdup_admin_session";
@@ -144,29 +148,50 @@ export async function authenticateAdminCredentials(
   const normalizedEmail = email.trim().toLowerCase();
 
   if (isSupabaseConfigured()) {
+    const authClient = getSupabaseAuthClient();
     const supabase = getSupabaseServerClient();
-    if (!supabase) return null;
+    if (!authClient || !supabase) return null;
 
     const { data: authData, error: authErr } =
-      await supabase.auth.signInWithPassword({
+      await authClient.auth.signInWithPassword({
         email: normalizedEmail,
         password,
       });
 
     if (authErr || !authData.user) {
+      console.error(
+        `Supabase admin signIn failed for ${normalizedEmail}:`,
+        authErr?.message || "No user returned"
+      );
       return null;
     }
 
-    const { data: profile } = await supabase
+    const { data: byAuthId, error: byAuthErr } = await supabase
       .from("users")
       .select("id, email, full_name_bn, role_code, permissions, is_active")
-      .eq("email", normalizedEmail)
-      .single();
+      .eq("auth_user_id", authData.user.id)
+      .maybeSingle();
 
-    if (!profile || !profile.is_active) {
+    const profileRes =
+      byAuthId
+        ? { data: byAuthId, error: null }
+        : await supabase
+            .from("users")
+            .select("id, email, full_name_bn, role_code, permissions, is_active")
+            .ilike("email", normalizedEmail)
+            .maybeSingle();
+
+    if (profileRes.error || !profileRes.data || !profileRes.data.is_active) {
+      console.error(
+        `Admin profile lookup failed for ${normalizedEmail}:`,
+        byAuthErr?.message ||
+          profileRes.error?.message ||
+          (!profileRes.data ? "User row missing in public.users" : "User inactive")
+      );
       return null;
     }
 
+    const profile = profileRes.data;
     return {
       id: profile.id,
       email: profile.email,
