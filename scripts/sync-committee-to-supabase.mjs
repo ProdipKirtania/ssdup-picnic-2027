@@ -91,7 +91,8 @@ async function main() {
   );
 
   for (const lg of committee.groups || []) {
-    if (!groupCodeToLiveId.has(lg.code)) {
+    const existingGroupId = groupCodeToLiveId.get(lg.code);
+    if (!existingGroupId) {
       const { data: inserted, error } = await supabase
         .from("committee_groups")
         .insert({
@@ -107,6 +108,17 @@ async function main() {
         .single();
       if (error) throw error;
       groupCodeToLiveId.set(inserted.code, inserted.id);
+    } else if (lg.code === "LEVEL_4") {
+      const { error } = await supabase
+        .from("committee_groups")
+        .update({
+          name_bn: lg.name_bn,
+          subtitle_bn: lg.subtitle_bn || "",
+          layout_type: lg.layout_type,
+          display_order: lg.display_order,
+        })
+        .eq("id", existingGroupId);
+      if (error) throw error;
     }
   }
 

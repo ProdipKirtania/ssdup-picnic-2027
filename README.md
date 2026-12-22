@@ -64,6 +64,7 @@
    - `016_phase_e_raffle_draw.sql`
    - `017_committee_member_phone.sql`
    - `018_supabase_repair_and_extensions_path.sql`
+   - `019_committee_level4_upadeshta_mandali.sql`
 
 2. **অ্যাডমিন / কমিটি / স্বেচ্ছাসেবক ইউজার তৈরি:**
    Supabase Authentication-এ ইউজার তৈরি করে `public.users` টেবিলে সংশ্লিষ্ট `role_code` (`SUPER_ADMIN`, `COMMITTEE`, `VOLUNTEER`) ও `permissions` অ্যারে যুক্ত করুন।

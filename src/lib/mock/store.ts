@@ -358,8 +358,8 @@ function ensureCommitteeHierarchyV2(
     if (g.code === "LEVEL_4") {
       return {
         ...g,
-        name_bn: "সার্বিক দিক নির্দেশনা",
-        subtitle_bn: "উপদেষ্টামণ্ডলী",
+        name_bn: "উপদেষ্টা মন্ডলী",
+        subtitle_bn: "সার্বিক দিক নির্দেশনা",
         layout_type: "GRID_MEMBERS" as const,
       };
     }

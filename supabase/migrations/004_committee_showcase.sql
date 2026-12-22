@@ -114,7 +114,7 @@ CROSS JOIN (
     ('LEVEL_1', 'সার্বিক ব্যবস্থাপনা', 'উৎসব আয়োজনের মূল সমন্বয় ও নির্বাহী নেতৃত্ব', 'GRID_MEMBERS', 1),
     ('LEVEL_2', 'বিভাগীয় ব্যবস্থাপনা', '১০টি বিশেষায়িত বিভাগ ও দায়িত্ব বণ্টন', 'DEPARTMENTS', 2),
     ('LEVEL_3', 'সার্বিক তত্ত্বাবধান', 'পরিষদের কেন্দ্রীয় নেতৃবৃন্দ ও তত্ত্বাবধায়ক পর্ষদ', 'GRID_MEMBERS', 3),
-    ('LEVEL_4', 'প্রধান উপদেষ্টা', 'সর্বোচ্চ দিকনির্দেশনা ও উপদেষ্টামণ্ডলী', 'FEATURED_ADVISOR', 4)
+    ('LEVEL_4', 'উপদেষ্টা মন্ডলী', 'সার্বিক দিক নির্দেশনা', 'GRID_MEMBERS', 4)
 ) AS v(code, name_bn, subtitle_bn, layout_type, display_order)
 ON CONFLICT (event_id, code) DO NOTHING;
 

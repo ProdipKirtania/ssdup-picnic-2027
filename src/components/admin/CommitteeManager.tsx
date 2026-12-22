@@ -63,7 +63,7 @@ const ICON_OPTIONS: Array<{
 const LAYOUT_LABELS: Record<CommitteeLayoutType, string> = {
   GRID_MEMBERS: "সদস্য প্রোফাইল গ্রিড",
   DEPARTMENTS: "বিভাগীয় কার্ড গ্রিড",
-  FEATURED_ADVISOR: "সার্বিক দিক নির্দেশনা ও উপদেষ্টা কার্ড",
+  FEATURED_ADVISOR: "উপদেষ্টা মন্ডলী কার্ড",
 };
 
 const ROLE_LABELS: Record<DepartmentMemberRole, string> = {
@@ -852,7 +852,7 @@ export function CommitteeManager() {
                     className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl border border-[#286B50] bg-[#FFF8E9] px-4 py-2.5 text-sm font-bold text-[#286B50] shadow-sm hover:bg-[#DFF0E3]"
                   >
                     <Plus className="h-4 w-4" />
-                    উপদেষ্টা / দিকনির্দেশক যুক্ত করুন
+                    উপদেষ্টা মন্ডলীতে যুক্ত করুন
                   </button>
                 ) : null;
               })()}
@@ -1825,7 +1825,7 @@ export function CommitteeManager() {
                     <option value="GRID_MEMBERS">সদস্য প্রোফাইল গ্রিড</option>
                     <option value="DEPARTMENTS">বিভাগীয় কার্ড গ্রিড</option>
                     <option value="FEATURED_ADVISOR">
-                      সার্বিক দিক নির্দেশনা ও উপদেষ্টা কার্ড
+                      উপদেষ্টা মন্ডলী কার্ড
                     </option>
                   </select>
                 </div>
