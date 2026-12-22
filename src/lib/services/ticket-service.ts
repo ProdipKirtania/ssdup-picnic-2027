@@ -1,0 +1,792 @@
+import crypto from "crypto";
+import { formatSerialEn } from "@/lib/bengali";
+import {
+  generateMockBlankPaperBookTickets,
+  getMockPublicDigitalTicketByToken,
+  getMockTicketInventoryOverview,
+  listMockPrintableTickets,
+  listMockPrintHistory,
+  listMockQrStickers,
+  MockStoreError,
+  recordMockPrintBatch,
+  recordMockTicketReprint,
+  regenerateMockParticipantQrToken,
+  revokeMockParticipantTicket,
+  sweepExpiredMockReservationsPublic,
+  updateMockReservationTtl,
+  verifyMockQrToken,
+} from "@/lib/mock/store";
+import { deriveUnifiedSlotQrToken, hashQrToken } from "@/lib/qr-identity";
+import { getActiveEventIdFromSupabase } from "@/lib/services/supabase-helpers";
+import { getSupabaseServerClient } from "@/lib/supabase/server";
+import { extractQrTokenFromInput } from "@/lib/ticket-url";
+import type { AdminSessionUser } from "@/types/admin";
+import type {
+  PrintBatchRecord,
+  PrintableTicketData,
+  PublicDigitalTicketData,
+  QrStickerItem,
+  QrVerificationResult,
+  TicketReprintRecord,
+} from "@/types/ticket";
+
+function hashToken(raw: string): string {
+  return hashQrToken(raw);
+}
+
+export async function getPublicDigitalTicketByToken(
+  rawToken: string
+): Promise<PublicDigitalTicketData> {
+  const cleanToken = extractQrTokenFromInput(rawToken);
+  if (!cleanToken || cleanToken.length < 16) {
+    return {
+      status: "INVALID",
+      message_bn: "অবৈধ টিকিট লিংক! এই QR বা টিকিট কোডটি সঠিক নয়।",
+    };
+  }
+
+  const supabase = getSupabaseServerClient();
+  if (!supabase) {
+    return getMockPublicDigitalTicketByToken(cleanToken);
+  }
+
+  const tokenHash = hashToken(cleanToken);
+  const { data, error } = await supabase.rpc("get_public_ticket_by_token_hash", {
+    p_token_hash: tokenHash,
+  });
+
+  if (error || !data || !data.found) {
+    return {
+      status: "INVALID",
+      message_bn:
+        "দুঃখিত, এই ডিজিটাল টিকিটটি সিস্টেমে পাওয়া যায়নি অথবা লিংকটি মেয়াদোত্তীর্ণ।",
+    };
+  }
+
+  if (data.status === "REVOKED") {
+    return {
+      status: "REVOKED",
+      message_bn:
+        "এই টিকিটটি বাতিল বা ভয়েড করা হয়েছে। প্রয়োজনে আয়োজক কমিটির সাথে যোগাযোগ করুন।",
+      ticket_serial: data.ticket_serial,
+      ticket_code: data.ticket_code || undefined,
+      tracking_code: data.tracking_code,
+      ticket_status: "REVOKED",
+    };
+  }
+
+  return {
+    status: "ACTIVE",
+    participant_id: data.participant_id || undefined,
+    public_ticket_id:
+      data.ticket_code ||
+      data.public_ticket_id ||
+      `${data.tracking_code}-${formatSerialEn(Number(data.ticket_serial))}`,
+    ticket_serial: Number(data.ticket_serial),
+    ticket_code: data.ticket_code || undefined,
+    ticket_inventory_status: data.ticket_inventory_status || undefined,
+    reserved_until: data.reserved_until ?? null,
+    tracking_code: data.tracking_code,
+    name: data.name,
+    age_category_label_bn: data.age_category_label_bn,
+    fee_snapshot: Number(data.fee_snapshot ?? 0),
+    food_preference: data.food_preference,
+    tshirt_size: data.tshirt_size,
+    channel: data.channel,
+    registration_status: data.registration_status,
+    payment_status: data.payment_status,
+    due_amount: Number(data.due_amount ?? 0),
+    ticket_status: data.ticket_status,
+    qr_token: cleanToken,
+    photo_url: data.photo_status === "APPROVED" ? data.photo_url || null : null,
+    photo_status: data.photo_status || "NONE",
+    photo_rejection_reason:
+      data.photo_status === "REJECTED" ? data.photo_rejection_reason || "" : "",
+  };
+}
+
+export async function verifyTicketQrToken(
+  rawInput: string
+): Promise<QrVerificationResult> {
+  const cleanToken = extractQrTokenFromInput(rawInput);
+  if (!cleanToken) {
+    return {
+      valid: false,
+      status: "INVALID",
+      message_bn: "QR টোকেন খালি রাখা যাবে না।",
+    };
+  }
+
+  const supabase = getSupabaseServerClient();
+  if (!supabase) {
+    return verifyMockQrToken(cleanToken);
+  }
+
+  const ticket = await getPublicDigitalTicketByToken(cleanToken);
+  if (ticket.status === "INVALID") {
+    return {
+      valid: false,
+      status: "INVALID",
+      message_bn: ticket.message_bn || "অবৈধ বা ভুয়া QR কোড!",
+    };
+  }
+  if (ticket.status === "REVOKED") {
+    return {
+      valid: false,
+      status: "REVOKED",
+      message_bn:
+        ticket.message_bn ||
+        "সতর্কতা: এই টিকিট ও QR কোড বাতিল (REVOKED/VOID) করা হয়েছে!",
+    };
+  }
+
+  return {
+    valid: true,
+    status: "ACTIVE",
+    message_bn: "বৈধ ডিজিটাল টিকিট যাচাই সফল হয়েছে।",
+    participant: {
+      participant_id: ticket.participant_id || "",
+      name: ticket.name || "",
+      ticket_serial: ticket.ticket_serial || 0,
+      ticket_code: ticket.ticket_code,
+      ticket_inventory_status: ticket.ticket_inventory_status,
+      tracking_code: ticket.tracking_code || "",
+      channel: ticket.channel || "ONLINE_SELF",
+      age_category_label_bn: ticket.age_category_label_bn || "",
+      food_preference: ticket.food_preference || "আমিষ",
+      tshirt_size: ticket.tshirt_size || "NONE",
+      registration_status: ticket.registration_status || "CONFIRMED",
+      payment_status: ticket.payment_status,
+    },
+  };
+}
+
+export async function regenerateParticipantQrToken(
+  actor: AdminSessionUser,
+  participantId: string,
+  reason: string
+): Promise<{ qr_token: string; ticket_serial: number; participant_id: string }> {
+  const supabase = getSupabaseServerClient();
+  if (!supabase) {
+    return regenerateMockParticipantQrToken(actor, participantId, reason);
+  }
+
+  const { data: ticketRow, error: tErr } = await supabase
+    .from("tickets")
+    .select("id, event_id, ticket_serial, channel, status, public_ticket_code")
+    .eq("participant_id", participantId)
+    .single();
+
+  if (tErr || !ticketRow) {
+    throw new MockStoreError("NOT_FOUND", "টিকিটটি পাওয়া যায়নি।", 404);
+  }
+  if (
+    !ticketRow.public_ticket_code &&
+    (ticketRow.channel === "OFFLINE_BOOK" || ticketRow.ticket_serial > 500)
+  ) {
+    throw new MockStoreError(
+      "PAPER_BOOK_NO_QR",
+      "লিগ্যাসি পেপার বুক টিকিটে ডিজিটাল QR কোড প্রযোজ্য নয়।",
+      400
+    );
+  }
+  if (ticketRow.status !== "ACTIVE") {
+    throw new MockStoreError(
+      "TICKET_REVOKED",
+      "বাতিলকৃত টিকিটের QR কোড পুনরায় তৈরি করা যাবে না।",
+      400
+    );
+  }
+
+  const now = new Date().toISOString();
+  const { data: invRow } = await supabase
+    .from("ticket_inventory")
+    .select("id, ticket_code, qr_key_version")
+    .eq("participant_id", participantId)
+    .maybeSingle();
+
+  const nextVersion = (invRow?.qr_key_version ?? 1) + 1;
+  const newSecret = invRow
+    ? deriveUnifiedSlotQrToken(ticketRow.event_id, invRow.ticket_code, nextVersion)
+    : `SSDP27.${crypto.randomBytes(24).toString("base64url")}`;
+  const newHash = hashToken(newSecret);
+
+  const { error: uErr } = await supabase
+    .from("qr_tokens")
+    .upsert(
+      {
+        event_id: ticketRow.event_id,
+        ticket_id: ticketRow.id,
+        participant_id: participantId,
+        token_hash: newHash,
+        token_value: newSecret,
+        status: "ACTIVE",
+        revoked_at: null,
+        regenerated_at: now,
+        regenerated_by_user_id: actor.id,
+      },
+      { onConflict: "participant_id" }
+    );
+  if (uErr) throw uErr;
+
+  if (invRow) {
+    await supabase
+      .from("ticket_inventory")
+      .update({
+        qr_token_hash: newHash,
+        qr_key_version: nextVersion,
+        updated_at: now,
+      })
+      .eq("id", invRow.id);
+  }
+
+  await supabase.from("audit_logs").insert({
+    event_id: ticketRow.event_id,
+    actor_type: actor.role,
+    actor_id: actor.id,
+    action: "TICKET_QR_REGENERATED",
+    entity_type: "qr_tokens",
+    entity_id: ticketRow.id,
+    details: {
+      participant_id: participantId,
+      ticket_serial: ticketRow.ticket_serial,
+      reason,
+      actor_name: actor.name_bn,
+    },
+  });
+
+  return {
+    qr_token: newSecret,
+    ticket_serial: ticketRow.ticket_serial,
+    participant_id: participantId,
+  };
+}
+
+export async function getTicketInventoryOverview(includeFinance = false) {
+  const supabase = getSupabaseServerClient();
+  if (!supabase) {
+    return getMockTicketInventoryOverview(includeFinance);
+  }
+
+  const eventId = await getActiveEventIdFromSupabase(supabase);
+  await supabase.rpc("sweep_expired_ticket_reservations", { p_event_id: eventId });
+
+  const [invRes, settingsRes, partRes, regRes, famRes, logsRes] = await Promise.all([
+    supabase
+      .from("ticket_inventory")
+      .select("*")
+      .eq("event_id", eventId)
+      .order("ticket_seq", { ascending: true }),
+    supabase
+      .from("event_settings")
+      .select("reservation_ttl_minutes")
+      .eq("event_id", eventId)
+      .single(),
+    supabase.from("participants").select("id, name, registration_id").eq("event_id", eventId),
+    supabase.from("registrations").select("id, family_id, payment_status").eq("event_id", eventId),
+    supabase.from("families").select("id, tracking_code").eq("event_id", eventId),
+    supabase
+      .from("ticket_lifecycle_logs")
+      .select("*")
+      .eq("event_id", eventId)
+      .order("created_at", { ascending: false })
+      .limit(50),
+  ]);
+
+  if (invRes.error) throw invRes.error;
+  const invRows = invRes.data || [];
+  const partMap = new Map((partRes.data || []).map((p) => [p.id, p]));
+  const regMap = new Map((regRes.data || []).map((r) => [r.id, r]));
+  const famMap = new Map((famRes.data || []).map((f) => [f.id, f]));
+
+  const items = invRows.map((inv) => {
+    const p = inv.participant_id ? partMap.get(inv.participant_id) : null;
+    const reg = inv.registration_id ? regMap.get(inv.registration_id) : null;
+    const fam = reg ? famMap.get(reg.family_id) : null;
+    return {
+      ...inv,
+      participant_name: p?.name ?? null,
+      tracking_code: fam?.tracking_code ?? null,
+      payment_status: includeFinance && reg ? reg.payment_status : null,
+    };
+  });
+
+  return {
+    summary: {
+      total: items.length,
+      available: items.filter((i) => i.inventory_status === "AVAILABLE").length,
+      reserved: items.filter((i) => i.inventory_status === "RESERVED").length,
+      sold: items.filter((i) => i.inventory_status === "SOLD").length,
+      cancelled: items.filter((i) => i.inventory_status === "CANCELLED").length,
+      reservation_ttl_minutes: settingsRes.data?.reservation_ttl_minutes ?? 15,
+    },
+    items,
+    recent_logs: logsRes.data || [],
+  };
+}
+
+export async function sweepExpiredReservations(actor: AdminSessionUser) {
+  const supabase = getSupabaseServerClient();
+  if (!supabase) {
+    return sweepExpiredMockReservationsPublic(actor);
+  }
+
+  const eventId = await getActiveEventIdFromSupabase(supabase);
+  const { data, error } = await supabase.rpc("sweep_expired_ticket_reservations", {
+    p_event_id: eventId,
+  });
+  if (error) throw error;
+
+  const released = Number(data ?? 0);
+  if (released > 0) {
+    await supabase.from("audit_logs").insert({
+      event_id: eventId,
+      actor_type: actor.role,
+      actor_id: actor.id,
+      action: "RESERVATIONS_SWEPT",
+      entity_type: "ticket_inventory",
+      details: { released_count: released, actor_name: actor.name_bn },
+    });
+  }
+
+  return {
+    released_count: released,
+    expired_registration_ids: [],
+  };
+}
+
+export async function updateReservationTtl(
+  actor: AdminSessionUser,
+  ttlMinutes: number
+): Promise<number> {
+  const supabase = getSupabaseServerClient();
+  if (!supabase) {
+    return updateMockReservationTtl(actor, ttlMinutes);
+  }
+
+  if (!Number.isInteger(ttlMinutes) || ttlMinutes < 5 || ttlMinutes > 1440) {
+    throw new MockStoreError(
+      "INVALID_TTL",
+      "রিজার্ভেশন সময় ৫ থেকে ১৪৪০ মিনিটের মধ্যে হতে হবে।",
+      400
+    );
+  }
+
+  const eventId = await getActiveEventIdFromSupabase(supabase);
+  const { error } = await supabase
+    .from("event_settings")
+    .update({ reservation_ttl_minutes: ttlMinutes, updated_at: new Date().toISOString() })
+    .eq("event_id", eventId);
+  if (error) throw error;
+
+  await supabase.from("audit_logs").insert({
+    event_id: eventId,
+    actor_type: actor.role,
+    actor_id: actor.id,
+    action: "RESERVATION_TTL_UPDATED",
+    entity_type: "event_settings",
+    details: { reservation_ttl_minutes: ttlMinutes, actor_name: actor.name_bn },
+  });
+
+  return ttlMinutes;
+}
+
+export async function listPrintableTickets(filters?: {
+  serialFrom?: number;
+  serialTo?: number;
+  channel?: string;
+  paymentStatus?: string;
+}): Promise<PrintableTicketData[]> {
+  const supabase = getSupabaseServerClient();
+  if (!supabase) {
+    return listMockPrintableTickets(filters);
+  }
+
+  const eventId = await getActiveEventIdFromSupabase(supabase);
+  const [regsRes, famsRes, partsRes, tixRes, qrRes, invRes] = await Promise.all([
+    supabase.from("registrations").select("*").eq("event_id", eventId),
+    supabase.from("families").select("*").eq("event_id", eventId),
+    supabase.from("participants").select("*").eq("event_id", eventId),
+    supabase.from("tickets").select("*").eq("event_id", eventId),
+    supabase.from("qr_tokens").select("*").eq("event_id", eventId),
+    supabase.from("ticket_inventory").select("*").eq("event_id", eventId),
+  ]);
+
+  const regMap = new Map((regsRes.data || []).map((r) => [r.id, r]));
+  const famMap = new Map((famsRes.data || []).map((f) => [f.id, f]));
+  const tixMap = new Map((tixRes.data || []).map((t) => [t.participant_id, t]));
+  const qrMap = new Map((qrRes.data || []).map((q) => [q.participant_id, q]));
+  const invMap = new Map((invRes.data || []).map((i) => [i.participant_id, i]));
+
+  const out: PrintableTicketData[] = [];
+  for (const p of partsRes.data || []) {
+    const reg = regMap.get(p.registration_id);
+    const fam = famMap.get(p.family_id);
+    if (!reg || !fam) continue;
+    if (reg.registration_status === "REJECTED" || reg.registration_status === "VOID") {
+      continue;
+    }
+    const serial = p.ticket_serial ?? 0;
+    if (serial <= 0) continue;
+    if (filters?.serialFrom && serial < filters.serialFrom) continue;
+    if (filters?.serialTo && serial > filters.serialTo) continue;
+    if (filters?.channel && filters.channel !== "ALL" && reg.channel !== filters.channel) {
+      continue;
+    }
+    if (
+      filters?.paymentStatus &&
+      filters.paymentStatus !== "ALL" &&
+      reg.payment_status !== filters.paymentStatus
+    ) {
+      continue;
+    }
+
+    const t = tixMap.get(p.id);
+    const q = qrMap.get(p.id);
+    const inv = invMap.get(p.id);
+    const isPaperBook = !p.ticket_code && (reg.channel === "OFFLINE_BOOK" || serial > 500);
+
+    out.push({
+      participant_id: p.id,
+      registration_id: reg.id,
+      tracking_code: fam.tracking_code,
+      ticket_serial: serial,
+      ticket_code: p.ticket_code ?? inv?.ticket_code ?? undefined,
+      ticket_inventory_status: inv?.inventory_status ?? undefined,
+      channel: reg.channel,
+      is_paper_book: isPaperBook,
+      is_blank_template: false,
+      registration_status: reg.registration_status,
+      payment_status: reg.payment_status,
+      due_amount: reg.due_amount,
+      name: p.name,
+      phone: p.phone,
+      address: p.address,
+      age_category_label_bn: p.age_category_label_bn,
+      fee_snapshot: p.fee_snapshot,
+      food_preference: p.food_preference,
+      tshirt_size: p.tshirt_size,
+      special_needs: p.special_needs || "",
+      remarks: p.remarks || "",
+      qr_token: isPaperBook ? null : q?.token_value ?? null,
+      ticket_status: t?.status === "REVOKED" ? "REVOKED" : "ACTIVE",
+    });
+  }
+
+  return out.sort((a, b) => a.ticket_serial - b.ticket_serial);
+}
+
+export function generateBlankPaperBookTickets(
+  fromSerial: number,
+  toSerial: number
+): PrintableTicketData[] {
+  return generateMockBlankPaperBookTickets(fromSerial, toSerial);
+}
+
+export async function listPrintHistory(): Promise<{
+  batches: PrintBatchRecord[];
+  reprints: TicketReprintRecord[];
+}> {
+  const supabase = getSupabaseServerClient();
+  if (!supabase) {
+    return listMockPrintHistory();
+  }
+
+  const eventId = await getActiveEventIdFromSupabase(supabase);
+  const [batchesRes, reprintsRes, partsRes] = await Promise.all([
+    supabase
+      .from("print_batches")
+      .select("*")
+      .eq("event_id", eventId)
+      .order("created_at", { ascending: false })
+      .limit(40),
+    supabase
+      .from("ticket_reprints")
+      .select("*")
+      .eq("event_id", eventId)
+      .order("created_at", { ascending: false })
+      .limit(40),
+    supabase.from("participants").select("id, name").eq("event_id", eventId),
+  ]);
+
+  const partMap = new Map((partsRes.data || []).map((p) => [p.id, p.name]));
+
+  return {
+    batches: (batchesRes.data || []) as PrintBatchRecord[],
+    reprints: (reprintsRes.data || []).map((r) => ({
+      id: r.id,
+      participant_id: r.participant_id,
+      participant_name: partMap.get(r.participant_id) || "",
+      ticket_serial: r.ticket_serial,
+      reason: r.reason,
+      reprinted_by_name: r.reprinted_by_name,
+      created_at: r.created_at,
+    })),
+  };
+}
+
+export async function recordPrintBatch(
+  actor: AdminSessionUser,
+  input: Parameters<typeof recordMockPrintBatch>[1]
+): Promise<PrintBatchRecord> {
+  const supabase = getSupabaseServerClient();
+  if (!supabase) {
+    return recordMockPrintBatch(actor, input);
+  }
+
+  const eventId = await getActiveEventIdFromSupabase(supabase);
+  const { data, error } = await supabase
+    .from("print_batches")
+    .insert({
+      event_id: eventId,
+      batch_type: input.batch_type,
+      serial_start: input.serial_start,
+      serial_end: input.serial_end,
+      filter_channel: input.filter_channel,
+      filter_payment_status: input.filter_payment_status,
+      ticket_count: input.ticket_count,
+      printed_by_user_id: actor.id,
+      printed_by_name: actor.name_bn,
+      notes: input.notes,
+    })
+    .select("*")
+    .single();
+  if (error) throw error;
+
+  if (
+    (input.batch_type === "QR_STICKER_SHEET" || input.batch_type === "DIGITAL_BULK") &&
+    input.serial_start !== null &&
+    input.serial_end !== null
+  ) {
+    await supabase.rpc("admin_increment_ticket_print_counts", {
+      p_event_id: eventId,
+      p_seq_start: input.serial_start,
+      p_seq_end: input.serial_end,
+    });
+  }
+
+  await supabase.from("audit_logs").insert({
+    event_id: eventId,
+    actor_type: actor.role,
+    actor_id: actor.id,
+    action: "PRINT_BATCH_RECORDED",
+    entity_type: "print_batches",
+    entity_id: data.id,
+    details: { ...input, actor_name: actor.name_bn },
+  });
+
+  return data as PrintBatchRecord;
+}
+
+export async function listQrStickers(filters?: {
+  seqFrom?: number;
+  seqTo?: number;
+  status?: string;
+}): Promise<QrStickerItem[]> {
+  const supabase = getSupabaseServerClient();
+  if (!supabase) {
+    return listMockQrStickers(filters);
+  }
+
+  const eventId = await getActiveEventIdFromSupabase(supabase);
+  await supabase.rpc("sweep_expired_ticket_reservations", { p_event_id: eventId });
+
+  let q = supabase
+    .from("ticket_inventory")
+    .select("*")
+    .eq("event_id", eventId)
+    .order("ticket_seq", { ascending: true });
+  if (filters?.seqFrom) q = q.gte("ticket_seq", filters.seqFrom);
+  if (filters?.seqTo) q = q.lte("ticket_seq", filters.seqTo);
+  if (filters?.status && filters.status !== "ALL") {
+    q = q.eq("inventory_status", filters.status);
+  }
+
+  const [invRes, partRes, regRes, famRes, qrRes] = await Promise.all([
+    q,
+    supabase.from("participants").select("id, name, registration_id").eq("event_id", eventId),
+    supabase.from("registrations").select("id, family_id").eq("event_id", eventId),
+    supabase.from("families").select("id, tracking_code").eq("event_id", eventId),
+    supabase
+      .from("qr_tokens")
+      .select("participant_id, token_value, status")
+      .eq("event_id", eventId)
+      .eq("status", "ACTIVE"),
+  ]);
+
+  if (invRes.error) throw invRes.error;
+  const partMap = new Map((partRes.data || []).map((p) => [p.id, p]));
+  const regMap = new Map((regRes.data || []).map((r) => [r.id, r]));
+  const famMap = new Map((famRes.data || []).map((f) => [f.id, f]));
+  const qrMap = new Map((qrRes.data || []).map((qRow) => [qRow.participant_id, qRow.token_value]));
+
+  return (invRes.data || []).map((inv) => {
+    const p = inv.participant_id ? partMap.get(inv.participant_id) : null;
+    const reg = inv.registration_id ? regMap.get(inv.registration_id) : null;
+    const fam = reg ? famMap.get(reg.family_id) : null;
+    const existingToken = inv.participant_id ? qrMap.get(inv.participant_id) : undefined;
+    const qrToken =
+      existingToken ||
+      deriveUnifiedSlotQrToken(eventId, inv.ticket_code, inv.qr_key_version ?? 1);
+
+    return {
+      ticket_seq: inv.ticket_seq,
+      ticket_code: inv.ticket_code,
+      inventory_status: inv.inventory_status,
+      sales_channel: inv.sales_channel ?? null,
+      participant_name: p?.name ?? null,
+      tracking_code: fam?.tracking_code ?? null,
+      qr_token: qrToken,
+      qr_key_version: inv.qr_key_version ?? 1,
+      print_count: inv.print_count ?? 0,
+      last_printed_at: inv.last_printed_at ?? null,
+    };
+  });
+}
+
+export async function recordTicketReprint(
+  actor: AdminSessionUser,
+  participantId: string,
+  reason: string
+): Promise<{ reprint: TicketReprintRecord }> {
+  const supabase = getSupabaseServerClient();
+  if (!supabase) {
+    return recordMockTicketReprint(actor, participantId, reason);
+  }
+
+  const { data: part, error: pErr } = await supabase
+    .from("participants")
+    .select("id, event_id, name, ticket_serial")
+    .eq("id", participantId)
+    .single();
+  if (pErr || !part) {
+    throw new MockStoreError("NOT_FOUND", "অংশগ্রহণকারী পাওয়া যায়নি।", 404);
+  }
+
+  const now = new Date().toISOString();
+  const { data: reprintRow, error } = await supabase
+    .from("ticket_reprints")
+    .insert({
+      event_id: part.event_id,
+      participant_id: part.id,
+      ticket_serial: part.ticket_serial ?? 0,
+      reason,
+      reprinted_by_user_id: actor.id,
+      reprinted_by_name: actor.name_bn,
+    })
+    .select("*")
+    .single();
+  if (error) throw error;
+
+  const { data: invRow } = await supabase
+    .from("ticket_inventory")
+    .select("id, print_count")
+    .eq("participant_id", part.id)
+    .single();
+  if (invRow) {
+    await supabase
+      .from("ticket_inventory")
+      .update({
+        print_count: (invRow.print_count ?? 0) + 1,
+        last_printed_at: now,
+        updated_at: now,
+      })
+      .eq("id", invRow.id);
+  }
+
+  await supabase.from("audit_logs").insert({
+    event_id: part.event_id,
+    actor_type: actor.role,
+    actor_id: actor.id,
+    action: "TICKET_REPRINTED",
+    entity_type: "ticket_reprints",
+    entity_id: reprintRow.id,
+    details: { participant_id: part.id, reason, actor_name: actor.name_bn },
+  });
+
+  return {
+    reprint: {
+      id: reprintRow.id,
+      participant_id: part.id,
+      participant_name: part.name,
+      ticket_serial: reprintRow.ticket_serial,
+      reason: reprintRow.reason,
+      reprinted_by_name: reprintRow.reprinted_by_name,
+      created_at: reprintRow.created_at,
+    },
+  };
+}
+
+export async function revokeParticipantTicket(
+  actor: AdminSessionUser,
+  participantId: string,
+  reason: string
+): Promise<void> {
+  const supabase = getSupabaseServerClient();
+  if (!supabase) {
+    revokeMockParticipantTicket(actor, participantId, reason);
+    return;
+  }
+
+  const { data: part } = await supabase
+    .from("participants")
+    .select("id, event_id, registration_id, ticket_serial, ticket_code")
+    .eq("id", participantId)
+    .single();
+  if (!part) {
+    throw new MockStoreError("NOT_FOUND", "টিকিট পাওয়া যায়নি।", 404);
+  }
+
+  const now = new Date().toISOString();
+  await Promise.all([
+    supabase
+      .from("tickets")
+      .update({ status: "REVOKED", revoked_reason: reason, revoked_at: now })
+      .eq("participant_id", participantId),
+    supabase
+      .from("qr_tokens")
+      .update({ status: "REVOKED", revoked_at: now })
+      .eq("participant_id", participantId),
+  ]);
+
+  const { data: inv } = await supabase
+    .from("ticket_inventory")
+    .select("id, ticket_code, inventory_status")
+    .eq("participant_id", participantId)
+    .single();
+  if (inv && (inv.inventory_status === "RESERVED" || inv.inventory_status === "SOLD")) {
+    await supabase
+      .from("ticket_inventory")
+      .update({
+        inventory_status: "CANCELLED",
+        cancelled_at: now,
+        cancel_reason: reason,
+        reserved_until: null,
+        updated_at: now,
+      })
+      .eq("id", inv.id);
+
+    await supabase.from("ticket_lifecycle_logs").insert({
+      event_id: part.event_id,
+      ticket_id: inv.id,
+      ticket_code: inv.ticket_code,
+      previous_status: inv.inventory_status,
+      new_status: "CANCELLED",
+      actor_type: actor.role,
+      actor_id: actor.id,
+      actor_name: actor.name_bn,
+      reason,
+      metadata: { participant_id: participantId, registration_id: part.registration_id },
+    });
+  }
+
+  await supabase.from("audit_logs").insert({
+    event_id: part.event_id,
+    actor_type: actor.role,
+    actor_id: actor.id,
+    action: "TICKET_REVOKED",
+    entity_type: "tickets",
+    entity_id: part.id,
+    details: { participant_id: participantId, reason, actor_name: actor.name_bn },
+  });
+}

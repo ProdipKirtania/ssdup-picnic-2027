@@ -1,0 +1,61 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+html {
+  scroll-behavior: smooth;
+  overflow-x: hidden;
+}
+
+body {
+  background-color: #fffdf7;
+  color: #111827;
+  font-family: var(--font-anek-bangla), var(--font-inter), system-ui, sans-serif;
+  overflow-x: hidden;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Enforce minimum 16px font size on form controls to prevent mobile zoom */
+input,
+select,
+textarea {
+  font-size: 16px;
+}
+
+/* A4 Portrait 3-ticket-per-page print rules */
+@page {
+  size: A4 portrait;
+  margin: 6mm;
+}
+
+@media print {
+  html,
+  body {
+    background: #ffffff !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  .a4-print-page {
+    width: 198mm !important;
+    height: 285mm !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    box-shadow: none !important;
+    border: none !important;
+    page-break-after: always;
+    break-after: page;
+  }
+
+  .a4-print-page:last-child {
+    page-break-after: auto;
+    break-after: auto;
+  }
+
+  .a4-ticket-row {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+}

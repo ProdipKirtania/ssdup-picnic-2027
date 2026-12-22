@@ -1,0 +1,144 @@
+import { z } from "zod";
+import { isValidBdPhone, normalizeBdPhone, normalizeDigits } from "@/lib/bengali";
+
+export const foodPreferenceSchema = z.enum(["আমিষ", "নিরামিষ"]);
+
+export const tShirtSizeSchema = z.enum(["S", "M", "L", "XL", "XXL", "NONE"]);
+
+export const paymentMethodSchema = z.enum([
+  "CASH",
+  "BKASH_PRA",
+  "NAGAD",
+  "ROCKET",
+  "BANK",
+  "OTHER",
+  "SPONSORED",
+]);
+
+export const registrationMemberSchema = z.object({
+  name: z
+    .string()
+    .trim()
+    .min(2, "অংশগ্রহণকারীর নাম কমপক্ষে ২ অক্ষরের হতে হবে")
+    .max(100, "নাম ১০০ অক্ষরের মধ্যে হতে হবে"),
+  age: z
+    .union([z.number().int().min(0, "বয়স ০ বা তার বেশি হতে হবে").max(120, "সঠিক বয়স লিখুন"), z.null()])
+    .optional(),
+  age_category_code: z
+    .string()
+    .trim()
+    .min(1, "বয়স ক্যাটাগরি নির্বাচন করুন"),
+  food_preference: foodPreferenceSchema,
+  phone: z
+    .string()
+    .transform((val) => normalizeBdPhone(val))
+    .refine((val) => isValidBdPhone(val), {
+      message: "সঠিক ১১ সংখ্যার মোবাইল নম্বর দিন (যেমন: ০১৭XXXXXXXX)",
+    }),
+  address: z
+    .string()
+    .trim()
+    .min(3, "ঠিকানা কমপক্ষে ৩ অক্ষরের হতে হবে")
+    .max(300, "ঠিকানা ৩০০ অক্ষরের মধ্যে হতে হবে"),
+  tshirt_size: tShirtSizeSchema.default("NONE"),
+  special_needs: z.string().trim().max(250).optional().default(""),
+  remarks: z.string().trim().max(250).optional().default(""),
+  photo_url: z
+    .string()
+    .trim()
+    .max(500)
+    .nullable()
+    .optional()
+    .refine(
+      (val) => {
+        if (!val) return true;
+        return (
+          val.startsWith("/api/v1/participants/photos/") ||
+          val.startsWith("https://")
+        );
+      },
+      { message: "অবৈধ ছবি URL।" }
+    ),
+});
+
+export const registrationPaymentSchema = z
+  .object({
+    method: paymentMethodSchema,
+    amount: z
+      .number()
+      .int("টাকার পরিমাণ পূর্ণসংখ্যায় হতে হবে")
+      .min(0, "টাকার পরিমাণ ঋণাত্মক হতে পারবে না"),
+    sender_phone: z
+      .string()
+      .optional()
+      .transform((val) => (val ? normalizeBdPhone(val) : "")),
+    trx_id: z
+      .string()
+      .optional()
+      .transform((val) => (val ? normalizeDigits(val).trim().toUpperCase() : "")),
+  })
+  .superRefine((data, ctx) => {
+    const isDigital = data.method === "BKASH_PRA" || data.method === "NAGAD" || data.method === "ROCKET" || data.method === "BANK" || data.method === "OTHER";
+    if (isDigital && data.amount > 0) {
+      if (!data.sender_phone || !isValidBdPhone(data.sender_phone)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["sender_phone"],
+          message: "যে নম্বর থেকে টাকা পাঠানো হয়েছে সেই ১১ সংখ্যার নম্বর দিন",
+        });
+      }
+      if (!data.trx_id || data.trx_id.length < 4) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["trx_id"],
+          message: "সঠিক ট্রানজেকশন আইডি (TrxID) লিখুন",
+        });
+      }
+    }
+  });
+
+export const registrationSubmitSchema = z.object({
+  event_slug: z.string().trim().optional().default("ananda-bhromon-2027"),
+  client_request_id: z.string().trim().min(8, "Invalid request ID").max(120),
+  building_id: z.string().trim().nullable().optional().default(null),
+  custom_building_name: z.string().trim().max(120).optional().default(""),
+  members: z
+    .array(registrationMemberSchema)
+    .min(1, "কমপক্ষে একজন অংশগ্রহণকারীর তথ্য দিন")
+    .max(20, "একবারে সর্বোচ্চ ২০ জন সদস্য নিবন্ধন করা যাবে"),
+  payment: registrationPaymentSchema,
+  allow_duplicate_phone: z.boolean().optional().default(false),
+});
+
+export const lookupQuerySchema = z
+  .object({
+    tracking_code: z.string().trim().max(30).optional().default(""),
+    phone: z
+      .string()
+      .optional()
+      .default("")
+      .transform((val) => (val.trim() ? normalizeBdPhone(val) : "")),
+  })
+  .superRefine((data, ctx) => {
+    if (!data.tracking_code && !data.phone) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["tracking_code"],
+        message: "ট্র্যাকিং কোড অথবা মোবাইল নম্বর দিন",
+      });
+    }
+    if (data.tracking_code && data.tracking_code.length < 4) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["tracking_code"],
+        message: "সঠিক ট্র্যাকিং কোড লিখুন (যেমন: ANV27-XXXXXX)",
+      });
+    }
+    if (data.phone && !isValidBdPhone(data.phone)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["phone"],
+        message: "সঠিক ১১ সংখ্যার মোবাইল নম্বর দিন",
+      });
+    }
+  });

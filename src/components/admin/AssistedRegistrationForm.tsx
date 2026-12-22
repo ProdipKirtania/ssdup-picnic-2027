@@ -1,0 +1,539 @@
+"use client";
+
+import { useMemo, useState } from "react";
+import Link from "next/link";
+import {
+  CheckCircle2,
+  Loader2,
+  Plus,
+  Trash2,
+  UserPlus,
+} from "lucide-react";
+import { BuildingSelect } from "@/components/BuildingSelect";
+import {
+  formatBdt,
+  formatSerialBn,
+  normalizeBdPhone,
+  normalizeDigits,
+  toBengaliDigits,
+} from "@/lib/bengali";
+import { calculateFamilyTotal, resolveAgeCategory } from "@/lib/fee";
+import type { AdminRegistrationRecord } from "@/types/admin";
+import type {
+  BuildingOption,
+  FeeTier,
+  FoodPreference,
+  PaymentMethod,
+  TShirtSize,
+} from "@/types/picnic";
+
+interface AssistedMemberDraft {
+  localId: string;
+  name: string;
+  ageInput: string;
+  age_category_code: string;
+  food_preference: FoodPreference;
+  phone: string;
+  address: string;
+  tshirt_size: TShirtSize;
+  paper_serial: string;
+}
+
+function createDraft(phone = "", address = ""): AssistedMemberDraft {
+  return {
+    localId: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+    name: "",
+    ageInput: "",
+    age_category_code: "",
+    food_preference: "আমিষ",
+    phone,
+    address,
+    tshirt_size: "NONE",
+    paper_serial: "",
+  };
+}
+
+export function AssistedRegistrationForm({
+  feeTiers,
+  buildings = [],
+  canPaperBook,
+  initialChannel = "BOOTH_DIGITAL",
+}: {
+  feeTiers: FeeTier[];
+  buildings?: BuildingOption[];
+  canPaperBook: boolean;
+  initialChannel?: "BOOTH_DIGITAL" | "WALK_IN" | "OFFLINE_BOOK" | "OFFLINE_PREPRINTED";
+}) {
+  const [selectedBuildingId, setSelectedBuildingId] = useState("");
+  const [customBuildingName, setCustomBuildingName] = useState("");
+  const [channel, setChannel] = useState<
+    "BOOTH_DIGITAL" | "WALK_IN" | "OFFLINE_BOOK" | "OFFLINE_PREPRINTED"
+  >(
+    initialChannel === "OFFLINE_BOOK" && !canPaperBook
+      ? "BOOTH_DIGITAL"
+      : initialChannel
+  );
+  const [members, setMembers] = useState<AssistedMemberDraft[]>([createDraft()]);
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>("CASH");
+  const [amountInput, setAmountInput] = useState("");
+  const [amountTouched, setAmountTouched] = useState(false);
+  const [trxId, setTrxId] = useState("");
+  const [senderPhone, setSenderPhone] = useState("");
+  const [notes, setNotes] = useState("");
+
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [created, setCreated] = useState<AdminRegistrationRecord | null>(null);
+
+  const totalFee = useMemo(
+    () =>
+      calculateFamilyTotal(
+        members.map((m) => m.age_category_code),
+        feeTiers
+      ),
+    [members, feeTiers]
+  );
+
+  const effectiveAmount = amountTouched ? amountInput : String(totalFee);
+
+  function updateMember(index: number, patch: Partial<AssistedMemberDraft>) {
+    setMembers((prev) =>
+      prev.map((m, i) => (i === index ? { ...m, ...patch } : m))
+    );
+  }
+
+  function handleAgeChange(index: number, raw: string) {
+    const normalized = normalizeDigits(raw).replace(/[^0-9]/g, "");
+    if (!normalized) {
+      updateMember(index, { ageInput: "" });
+      return;
+    }
+    const ageNum = Number.parseInt(normalized, 10);
+    const res = resolveAgeCategory(ageNum, feeTiers, true);
+    updateMember(index, {
+      ageInput: normalized,
+      age_category_code: res.matchedTier
+        ? res.matchedTier.code
+        : members[index].age_category_code,
+    });
+  }
+
+  async function handleSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    setError(null);
+    setSubmitting(true);
+
+    try {
+      const parsedAmount =
+        totalFee === 0
+          ? 0
+          : Number.parseInt(
+              normalizeDigits(effectiveAmount).replace(/[^0-9]/g, "") || "0",
+              10
+            );
+
+      const preferredSeqs =
+        channel === "OFFLINE_PREPRINTED" || channel === "OFFLINE_BOOK"
+          ? members
+              .map((m) =>
+                Number.parseInt(
+                  normalizeDigits(m.paper_serial).replace(/[^0-9]/g, "") || "0",
+                  10
+                )
+              )
+              .filter((n) => n > 0)
+          : undefined;
+
+      const res = await fetch("/api/v1/admin/registrations", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          channel,
+          building_id: selectedBuildingId || null,
+          custom_building_name: customBuildingName.trim(),
+          preferred_ticket_seqs:
+            preferredSeqs && preferredSeqs.length > 0 ? preferredSeqs : undefined,
+          members: members.map((m) => ({
+            name: m.name.trim(),
+            age: m.ageInput
+              ? Number.parseInt(normalizeDigits(m.ageInput), 10)
+              : null,
+            age_category_code: m.age_category_code,
+            food_preference: m.food_preference,
+            phone: normalizeBdPhone(m.phone),
+            address: m.address.trim(),
+            tshirt_size: m.tshirt_size,
+          })),
+          payment: {
+            method: paymentMethod,
+            amount: parsedAmount,
+            sender_phone: senderPhone ? normalizeBdPhone(senderPhone) : "",
+            trx_id: trxId,
+            notes,
+          },
+        }),
+      });
+
+      const data = await res.json();
+      if (!res.ok) {
+        setError(data?.message_bn || "নিবন্ধন সম্পন্ন করা যায়নি।");
+        return;
+      }
+      setCreated(data.registration as AdminRegistrationRecord);
+      setSelectedBuildingId("");
+      setCustomBuildingName("");
+      setMembers([createDraft()]);
+      setAmountTouched(false);
+      setAmountInput("");
+      setTrxId("");
+      setSenderPhone("");
+      setNotes("");
+    } catch {
+      setError("নেটওয়ার্ক সমস্যা হয়েছে।");
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  if (created) {
+    return (
+      <div className="rounded-2xl border border-emerald-300 bg-white p-5 shadow-sm">
+        <div className="flex items-center gap-2 text-emerald-700">
+          <CheckCircle2 className="h-6 w-6" />
+          <h2 className="text-lg font-bold">
+            কমিটি-সহায়তায় নিবন্ধন সম্পন্ন হয়েছে!
+          </h2>
+        </div>
+        <p className="mt-2 text-sm text-slate-700">
+          ট্র্যাকিং কোড:{" "}
+          <strong className="font-mono text-[#1E3A8A]">
+            {created.tracking_code}
+          </strong>{" "}
+          • মোট ফি: {formatBdt(created.total_amount, true)} • জমা:{" "}
+          {formatBdt(created.paid_amount)} • বকেয়া:{" "}
+          {formatBdt(created.due_amount)}
+        </p>
+        <div className="mt-3 space-y-1.5">
+          {created.participants.map((p) => (
+            <div
+              key={p.id}
+              className="flex items-center justify-between rounded-xl bg-[#FFFDF7] px-3 py-2 text-xs"
+            >
+              <span className="font-bold">{p.name}</span>
+              <span className="rounded-md bg-[#286B50] px-2.5 py-0.5 font-mono font-bold text-white">
+                {p.ticket_code || `#${formatSerialBn(p.ticket_serial)}`}
+              </span>
+            </div>
+          ))}
+        </div>
+        <div className="mt-4 flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={() => setCreated(null)}
+            className="min-h-[44px] rounded-xl bg-[#1E3A8A] px-4 text-sm font-bold text-white"
+          >
+            আরেকটি নিবন্ধন করুন
+          </button>
+          <Link
+            href="/admin/registrations"
+            className="inline-flex min-h-[44px] items-center rounded-xl border border-slate-300 px-4 text-sm font-semibold text-slate-700"
+          >
+            নিবন্ধন তালিকায় দেখুন
+          </Link>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <form onSubmit={handleSubmit} className="space-y-4">
+      {buildings.length > 0 && (
+        <div className="rounded-2xl border border-[#78A98B]/50 bg-white p-4 shadow-sm">
+          <BuildingSelect
+            buildings={buildings}
+            selectedBuildingId={selectedBuildingId}
+            customBuildingName={customBuildingName}
+            onSelectBuilding={setSelectedBuildingId}
+            onChangeCustomName={setCustomBuildingName}
+            required={false}
+          />
+        </div>
+      )}
+
+      {/* Channel Selector */}
+      <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+        <p className="mb-2 text-sm font-bold text-[#1E3A8A]">
+          বিক্রয় চ্যানেল নির্বাচন করুন (ইউনিফাইড ৫০০ টিকিট পুল: SSDUP-0001–0500)
+        </p>
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+          <button
+            type="button"
+            onClick={() => setChannel("BOOTH_DIGITAL")}
+            className={`min-h-[48px] rounded-xl border px-3 text-xs font-bold sm:text-sm ${
+              channel === "BOOTH_DIGITAL"
+                ? "border-[#286B50] bg-[#286B50] text-white"
+                : "border-slate-300 bg-[#FFFDF7] text-slate-800"
+            }`}
+          >
+            ডিজিটাল বুথ (একক ৫০০ পুল)
+          </button>
+          <button
+            type="button"
+            onClick={() => setChannel("WALK_IN")}
+            className={`min-h-[48px] rounded-xl border px-3 text-xs font-bold sm:text-sm ${
+              channel === "WALK_IN"
+                ? "border-[#286B50] bg-[#286B50] text-white"
+                : "border-slate-300 bg-[#FFFDF7] text-slate-800"
+            }`}
+          >
+            ইভেন্ট-ডে ওয়াক-ইন
+          </button>
+          {canPaperBook && (
+            <button
+              type="button"
+              onClick={() => setChannel("OFFLINE_PREPRINTED")}
+              className={`min-h-[48px] rounded-xl border px-3 text-xs font-bold sm:text-sm ${
+                channel === "OFFLINE_PREPRINTED" || channel === "OFFLINE_BOOK"
+                  ? "border-[#286B50] bg-[#286B50] text-white"
+                  : "border-slate-300 bg-[#FFFDF7] text-slate-800"
+              }`}
+            >
+              অফলাইন প্রি-প্রিন্টেড টিকিট (SSDUP-0001..0500)
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Members */}
+      {members.map((m, idx) => (
+        <div
+          key={m.localId}
+          className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm"
+        >
+          <div className="flex items-center justify-between border-b border-slate-100 pb-2">
+            <h2 className="text-sm font-bold text-[#1E3A8A]">
+              সদস্য {toBengaliDigits(idx + 1)}
+            </h2>
+            {idx > 0 && (
+              <button
+                type="button"
+                onClick={() =>
+                  setMembers((prev) => prev.filter((_, i) => i !== idx))
+                }
+                className="inline-flex min-h-[44px] items-center gap-1 text-xs font-bold text-red-600"
+              >
+                <Trash2 className="h-4 w-4" />
+                <span>মুছুন</span>
+              </button>
+            )}
+          </div>
+
+          {(channel === "OFFLINE_PREPRINTED" || channel === "OFFLINE_BOOK") && (
+            <div>
+              <label className="mb-1 block text-xs font-bold text-[#286B50]">
+                নির্দিষ্ট টিকিট নম্বর (১–৫০০, ঐচ্ছিক — খালি রাখলে স্বয়ংক্রিয়ভাবে বরাদ্দ হবে)
+              </label>
+              <input
+                type="text"
+                inputMode="numeric"
+                value={m.paper_serial}
+                onChange={(e) =>
+                  updateMember(idx, { paper_serial: e.target.value })
+                }
+                placeholder="যেমন: 15 (অর্থ SSDUP-0015)"
+                className="min-h-[44px] w-full rounded-xl border border-amber-400 bg-amber-50/40 px-3 text-base font-bold"
+              />
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <input
+              type="text"
+              required
+              value={m.name}
+              onChange={(e) => updateMember(idx, { name: e.target.value })}
+              placeholder="অংশগ্রহণকারীর নাম *"
+              className="min-h-[44px] rounded-xl border border-slate-300 px-3 text-base"
+            />
+            <input
+              type="text"
+              inputMode="numeric"
+              value={m.ageInput}
+              onChange={(e) => handleAgeChange(idx, e.target.value)}
+              placeholder="বয়স (যেমন: ২৫)"
+              className="min-h-[44px] rounded-xl border border-slate-300 px-3 text-base"
+            />
+          </div>
+
+          <div className="grid grid-cols-3 gap-2">
+            {feeTiers.map((t) => (
+              <button
+                key={t.code}
+                type="button"
+                onClick={() =>
+                  updateMember(idx, { age_category_code: t.code })
+                }
+                className={`min-h-[48px] rounded-xl border px-2 text-xs font-bold ${
+                  m.age_category_code === t.code
+                    ? "border-[#1E3A8A] bg-[#1E3A8A] text-white"
+                    : "border-slate-300 bg-[#FFFDF7] text-slate-800"
+                }`}
+              >
+                {t.label_bn} ({formatBdt(t.fee_amount, true)})
+              </button>
+            ))}
+          </div>
+
+          <div className="grid grid-cols-2 gap-2">
+            {(["আমিষ", "নিরামিষ"] as FoodPreference[]).map((pref) => (
+              <button
+                key={pref}
+                type="button"
+                onClick={() => updateMember(idx, { food_preference: pref })}
+                className={`min-h-[44px] rounded-xl border text-xs font-bold ${
+                  m.food_preference === pref
+                    ? "border-[#1E3A8A] bg-[#1E3A8A] text-white"
+                    : "border-slate-300 bg-white text-slate-700"
+                }`}
+              >
+                {pref}
+              </button>
+            ))}
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <input
+              type="tel"
+              required
+              value={m.phone}
+              onChange={(e) => updateMember(idx, { phone: e.target.value })}
+              placeholder="মোবাইল নম্বর (017...) *"
+              className="min-h-[44px] rounded-xl border border-slate-300 px-3 text-base"
+            />
+            <select
+              value={m.tshirt_size}
+              onChange={(e) =>
+                updateMember(idx, { tshirt_size: e.target.value as TShirtSize })
+              }
+              className="min-h-[44px] rounded-xl border border-slate-300 bg-white px-3 text-base"
+            >
+              <option value="NONE">টি-শার্ট: প্রযোজ্য নয়</option>
+              <option value="S">S</option>
+              <option value="M">M</option>
+              <option value="L">L</option>
+              <option value="XL">XL</option>
+              <option value="XXL">XXL</option>
+            </select>
+          </div>
+
+          <input
+            type="text"
+            required
+            value={m.address}
+            onChange={(e) => updateMember(idx, { address: e.target.value })}
+            placeholder="ঠিকানা *"
+            className="min-h-[44px] w-full rounded-xl border border-slate-300 px-3 text-base"
+          />
+        </div>
+      ))}
+
+      <button
+        type="button"
+        onClick={() =>
+          setMembers((prev) => [
+            ...prev,
+            createDraft(prev[0]?.phone || "", prev[0]?.address || ""),
+          ])
+        }
+        className="flex min-h-[46px] w-full items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-[#1E3A8A]/40 bg-blue-50/40 text-sm font-bold text-[#1E3A8A]"
+      >
+        <Plus className="h-4 w-4" />
+        <span>নতুন সদস্য যোগ করুন</span>
+      </button>
+
+      {/* Payment Box */}
+      <div className="space-y-3 rounded-2xl border border-amber-200 bg-white p-4 shadow-sm">
+        <div className="flex items-center justify-between">
+          <span className="text-sm font-bold text-[#1E3A8A]">মোট পরিবার ফি</span>
+          <span className="text-xl font-bold text-[#B91C1C]">
+            {formatBdt(totalFee, true)}
+          </span>
+        </div>
+
+        {totalFee > 0 && (
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <select
+              value={paymentMethod}
+              onChange={(e) => setPaymentMethod(e.target.value as PaymentMethod)}
+              className="min-h-[44px] rounded-xl border border-slate-300 bg-white px-3 text-base"
+            >
+              <option value="CASH">নগদ (Cash — তাৎক্ষণিক লেজার)</option>
+              <option value="BKASH_PRA">বিকাশ (PRA)</option>
+              <option value="NAGAD">নগদ (মোবাইল ব্যাংকিং)</option>
+              <option value="ROCKET">রকেট</option>
+              <option value="BANK">ব্যাংক</option>
+              <option value="SPONSORED">স্পন্সরড</option>
+            </select>
+
+            <input
+              type="text"
+              inputMode="numeric"
+              value={effectiveAmount}
+              onChange={(e) => {
+                setAmountTouched(true);
+                setAmountInput(e.target.value);
+              }}
+              placeholder="জমা টাকার পরিমাণ (০ হলে বাকি)"
+              className="min-h-[44px] rounded-xl border border-slate-300 px-3 text-base"
+            />
+
+            {paymentMethod !== "CASH" && paymentMethod !== "SPONSORED" ? (
+              <input
+                type="text"
+                value={trxId}
+                onChange={(e) => setTrxId(e.target.value)}
+                placeholder="TrxID *"
+                className="min-h-[44px] rounded-xl border border-slate-300 px-3 font-mono text-base uppercase"
+              />
+            ) : (
+              <input
+                type="text"
+                value={notes}
+                onChange={(e) => setNotes(e.target.value)}
+                placeholder="মন্তব্য (ঐচ্ছিক)"
+                className="min-h-[44px] rounded-xl border border-slate-300 px-3 text-base"
+              />
+            )}
+          </div>
+        )}
+      </div>
+
+      {error && (
+        <div
+          role="alert"
+          className="rounded-xl border border-red-300 bg-red-50 p-3 text-sm font-medium text-red-800"
+        >
+          {error}
+        </div>
+      )}
+
+      <button
+        type="submit"
+        disabled={submitting}
+        className="inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-2xl bg-[#B91C1C] px-6 text-base font-bold text-white shadow-sm hover:bg-[#991B1B] disabled:opacity-60"
+      >
+        {submitting ? (
+          <>
+            <Loader2 className="h-5 w-5 animate-spin" />
+            <span>সংরক্ষণ হচ্ছে...</span>
+          </>
+        ) : (
+          <>
+            <UserPlus className="h-5 w-5" />
+            <span>নিবন্ধন সংরক্ষণ করুন</span>
+          </>
+        )}
+      </button>
+    </form>
+  );
+}
