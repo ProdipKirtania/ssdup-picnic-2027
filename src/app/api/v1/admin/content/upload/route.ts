@@ -15,7 +15,7 @@ const MAX_SIZE_BYTES = 5 * 1024 * 1024; // 5 MB
 
 export async function POST(req: NextRequest) {
   const { errorResponse } = await requireAdminApiAccess({
-    requireSuperAdmin: true,
+    anyPermission: ["SYSTEM_SETTINGS"],
   });
   if (errorResponse) return errorResponse;
 

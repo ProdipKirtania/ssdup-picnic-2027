@@ -17,7 +17,7 @@ const BUCKET_NAME = "committee-photos";
 
 export async function POST(req: NextRequest) {
   const { errorResponse } = await requireAdminApiAccess({
-    anyPermission: ["REGISTRATION", "COMMUNICATION"],
+    anyPermission: ["COMMITTEE_MANAGE", "COMMUNICATION", "SYSTEM_SETTINGS"],
   });
   if (errorResponse) return errorResponse;
 

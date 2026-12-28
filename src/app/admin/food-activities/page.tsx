@@ -15,8 +15,9 @@ export default async function AdminFoodActivitiesPage() {
 
   const logoSrc = getOrganizerLogoSrc();
   const allowed =
-    hasPermission(user, "REGISTRATION") ||
-    hasPermission(user, "COMMUNICATION");
+    hasPermission(user, "FOOD_ACTIVITIES_MANAGE") ||
+    hasPermission(user, "COMMUNICATION") ||
+    hasPermission(user, "SYSTEM_SETTINGS");
 
   if (!allowed) {
     return (

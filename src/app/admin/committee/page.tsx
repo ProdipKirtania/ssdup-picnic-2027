@@ -15,8 +15,9 @@ export default async function AdminCommitteePage() {
 
   const logoSrc = getOrganizerLogoSrc();
   const allowed =
-    hasPermission(user, "REGISTRATION") ||
-    hasPermission(user, "COMMUNICATION");
+    hasPermission(user, "COMMITTEE_MANAGE") ||
+    hasPermission(user, "COMMUNICATION") ||
+    hasPermission(user, "SYSTEM_SETTINGS");
 
   if (!allowed) {
     return (

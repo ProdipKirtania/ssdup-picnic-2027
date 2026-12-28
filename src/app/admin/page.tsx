@@ -11,9 +11,16 @@ import {
   Users,
   Wallet,
 } from "lucide-react";
-import { AdminShell } from "@/components/admin/AdminShell";
+import {
+  AdminAccessDenied,
+  AdminShell,
+} from "@/components/admin/AdminShell";
 import { getOrganizerLogoSrc } from "@/lib/assets";
-import { hasFinancialAccess, hasPermission } from "@/lib/auth/rbac";
+import {
+  hasFinancialAccess,
+  hasPermission,
+  isSuperAdmin,
+} from "@/lib/auth/rbac";
 import { getAdminSession } from "@/lib/auth/session";
 import { formatBdt, toBengaliDigits } from "@/lib/bengali";
 import { getAdminDashboardSummary } from "@/lib/services/admin-service";
@@ -27,8 +34,17 @@ export default async function AdminDashboardPage() {
   }
 
   const logoSrc = getOrganizerLogoSrc();
+  if (!isSuperAdmin(user) && !hasPermission(user, "DASHBOARD")) {
+    return (
+      <AdminShell logoSrc={logoSrc} user={user} activeTab="dashboard">
+        <AdminAccessDenied message="মূল ড্যাশবোর্ড দেখার অনুমতি আপনার অ্যাকাউন্টে নেই। বাম দিকের মেনু থেকে আপনার অনুমোদিত মডিউল নির্বাচন করুন।" />
+      </AdminShell>
+    );
+  }
+
   const summary = await getAdminDashboardSummary(user);
   const canFinance = hasFinancialAccess(user);
+  const canOps = Boolean(summary.can_view_ops);
 
   const channelLabels: Record<string, string> = {
     ONLINE_SELF: "অনলাইন সেলফ",
@@ -52,7 +68,8 @@ export default async function AdminDashboardPage() {
           </div>
 
           <div className="flex flex-wrap gap-2">
-            {hasPermission(user, "REGISTRATION") && (
+            {(hasPermission(user, "ASSISTED_REGISTRATION") ||
+              hasPermission(user, "REGISTRATION")) && (
               <Link
                 href="/admin/assisted-registration"
                 className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[#B91C1C] px-4 text-xs font-bold text-white hover:bg-[#991B1B] sm:text-sm"
@@ -79,9 +96,7 @@ export default async function AdminDashboardPage() {
                 <span>A4 QR স্টিকার শিট</span>
               </Link>
             )}
-            {(hasPermission(user, "REGISTRATION") ||
-              hasPermission(user, "COMMUNICATION") ||
-              hasPermission(user, "REPORTS")) && (
+            {hasPermission(user, "RAFFLE") && (
               <Link
                 href="/admin/raffle"
                 className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[#D97706] px-4 text-xs font-bold text-white hover:bg-[#B45309] sm:text-sm"
@@ -93,34 +108,43 @@ export default async function AdminDashboardPage() {
           </div>
         </div>
 
-        {/* Core Operational KPIs */}
-        <section className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-          <div className="rounded-2xl border border-blue-200 bg-white p-4 shadow-sm">
-            <p className="text-xs font-semibold text-slate-600">মোট নিবন্ধন</p>
-            <p className="mt-1 text-2xl font-bold text-[#1E3A8A]">
-              {toBengaliDigits(summary.total_registrations)}
-            </p>
-          </div>
-          <div className="rounded-2xl border border-amber-200 bg-white p-4 shadow-sm">
-            <p className="text-xs font-semibold text-slate-600">মোট পরিবার</p>
-            <p className="mt-1 text-2xl font-bold text-[#D97706]">
-              {toBengaliDigits(summary.total_families)}
-            </p>
-          </div>
-          <div className="rounded-2xl border border-red-200 bg-white p-4 shadow-sm">
-            <p className="text-xs font-semibold text-slate-600">মোট অংশগ্রহণকারী</p>
-            <p className="mt-1 text-2xl font-bold text-[#B91C1C]">
-              {toBengaliDigits(summary.total_participants)}
-            </p>
-          </div>
-          <div className="rounded-2xl border border-emerald-200 bg-white p-4 shadow-sm">
-            <p className="text-xs font-semibold text-slate-600">খাবার (আমিষ / নিরামিষ)</p>
-            <p className="mt-1 text-lg font-bold text-emerald-800">
-              {toBengaliDigits(summary.food_breakdown.non_veg)} /{" "}
-              {toBengaliDigits(summary.food_breakdown.veg)}
-            </p>
-          </div>
-        </section>
+        {/* Core Operational KPIs (Strictly Permission-Restricted) */}
+        {canOps ? (
+          <section className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+            <div className="rounded-2xl border border-blue-200 bg-white p-4 shadow-sm">
+              <p className="text-xs font-semibold text-slate-600">মোট নিবন্ধন</p>
+              <p className="mt-1 text-2xl font-bold text-[#1E3A8A]">
+                {toBengaliDigits(summary.total_registrations)}
+              </p>
+            </div>
+            <div className="rounded-2xl border border-amber-200 bg-white p-4 shadow-sm">
+              <p className="text-xs font-semibold text-slate-600">মোট পরিবার</p>
+              <p className="mt-1 text-2xl font-bold text-[#D97706]">
+                {toBengaliDigits(summary.total_families)}
+              </p>
+            </div>
+            <div className="rounded-2xl border border-red-200 bg-white p-4 shadow-sm">
+              <p className="text-xs font-semibold text-slate-600">মোট অংশগ্রহণকারী</p>
+              <p className="mt-1 text-2xl font-bold text-[#B91C1C]">
+                {toBengaliDigits(summary.total_participants)}
+              </p>
+            </div>
+            <div className="rounded-2xl border border-emerald-200 bg-white p-4 shadow-sm">
+              <p className="text-xs font-semibold text-slate-600">খাবার (আমিষ / নিরামিষ)</p>
+              <p className="mt-1 text-lg font-bold text-emerald-800">
+                {toBengaliDigits(summary.food_breakdown.non_veg)} /{" "}
+                {toBengaliDigits(summary.food_breakdown.veg)}
+              </p>
+            </div>
+          </section>
+        ) : (
+          <section className="flex items-center gap-3 rounded-2xl border border-slate-200 bg-white p-4 text-sm text-slate-600">
+            <Lock className="h-5 w-5 shrink-0 text-slate-400" />
+            <span>
+              বিস্তারিত নিবন্ধন ও অংশগ্রহণকারী পরিসংখ্যান আপনার রোলের জন্য সংরক্ষিত। অনুমোদিত তথ্য নিচে প্রদর্শিত হচ্ছে।
+            </span>
+          </section>
+        )}
 
         {/* Financial KPIs (Strictly Permission-Restricted) */}
         {summary.financial_summary ? (
@@ -203,106 +227,109 @@ export default async function AdminDashboardPage() {
           </section>
         )}
 
-        {/* Unified 500-Ticket Inventory Status */}
-        <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
-          <h2 className="mb-3 flex items-center gap-2 text-base font-bold text-[#1E3A8A]">
-            <Ticket className="h-5 w-5 text-[#B91C1C]" />
-            <span>একীভূত টিকিট ইনভেন্টরি (SSDUP-0001 – SSDUP-0500)</span>
-          </h2>
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-            <div className="rounded-xl border border-emerald-200 bg-emerald-50/60 p-3.5">
-              <p className="text-xs font-bold text-[#286B50]">
-                মোট একীভূত কোটা (সব চ্যানেল)
-              </p>
-              <p className="mt-1 text-sm font-semibold text-slate-800">
-                বরাদ্দ/সংরক্ষিত: {toBengaliDigits(summary.serial_pools.online_booth.used)} • বাকি:{" "}
-                {toBengaliDigits(summary.serial_pools.online_booth.available)} • বাতিল:{" "}
-                {toBengaliDigits(summary.serial_pools.online_booth.voided)}
-              </p>
-            </div>
-            <div className="rounded-xl border border-amber-200 bg-amber-50/50 p-3.5">
-              <p className="text-xs font-bold text-[#D97706]">
-                ইভেন্ট-ডে ওয়াক-ইন সেল
-              </p>
-              <p className="mt-1 text-sm font-semibold text-slate-800">
-                বিক্রিত: {toBengaliDigits(summary.serial_pools.walk_in.used)} (একই ৫০০ পুল থেকে)
-              </p>
-            </div>
-            <div className="rounded-xl border border-blue-100 bg-blue-50/50 p-3.5">
-              <p className="text-xs font-bold text-[#1E3A8A]">
-                প্রি-প্রিন্টেড অফলাইন স্টিকার
-              </p>
-              <p className="mt-1 text-sm font-semibold text-slate-800">
-                ডিজিটাইজড: {toBengaliDigits(summary.serial_pools.paper_book.used)} (একই ৫০০ পুল থেকে)
-              </p>
-            </div>
-          </div>
-        </section>
-
-        {/* Breakdowns: Age, Channel, T-Shirt */}
-        <section className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-          <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-            <h3 className="flex items-center gap-1.5 text-sm font-bold text-[#1E3A8A]">
-              <Users className="h-4 w-4 text-[#D97706]" />
-              <span>বয়সভিত্তিক সংখ্যা</span>
-            </h3>
-            <ul className="mt-3 space-y-2 text-sm">
-              {summary.age_breakdown.map((row) => (
-                <li
-                  key={row.code}
-                  className="flex items-center justify-between border-b border-slate-100 pb-1.5 last:border-b-0"
-                >
-                  <span>{row.label_bn}</span>
-                  <span className="font-bold text-[#1E3A8A]">
-                    {toBengaliDigits(row.count)} জন
-                  </span>
-                </li>
-              ))}
-            </ul>
-          </div>
-
-          <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-            <h3 className="flex items-center gap-1.5 text-sm font-bold text-[#1E3A8A]">
-              <ClipboardList className="h-4 w-4 text-[#B91C1C]" />
-              <span>চ্যানেলভিত্তিক পরিবার</span>
-            </h3>
-            <ul className="mt-3 space-y-2 text-sm">
-              {Object.entries(summary.channel_breakdown).map(([ch, count]) => (
-                <li
-                  key={ch}
-                  className="flex items-center justify-between border-b border-slate-100 pb-1.5 last:border-b-0"
-                >
-                  <span>{channelLabels[ch] || ch}</span>
-                  <span className="font-bold text-[#1E3A8A]">
-                    {toBengaliDigits(count)}
-                  </span>
-                </li>
-              ))}
-            </ul>
-          </div>
-
-          <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-            <h3 className="flex items-center gap-1.5 text-sm font-bold text-[#1E3A8A]">
-              <BookOpen className="h-4 w-4 text-[#D97706]" />
-              <span>টি-শার্ট সাইজ</span>
-            </h3>
-            <div className="mt-3 grid grid-cols-3 gap-2 text-center text-xs">
-              {(["S", "M", "L", "XL", "XXL", "NONE"] as const).map((sz) => (
-                <div
-                  key={sz}
-                  className="rounded-xl border border-slate-200 bg-[#FFFDF7] p-2"
-                >
-                  <p className="font-bold text-slate-700">
-                    {sz === "NONE" ? "প্রযোজ্য নয়" : sz}
+        {/* Unified 500-Ticket Inventory & Operational Breakdowns (Only if DASHBOARD_OPS permitted) */}
+        {canOps && (
+          <>
+            <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
+              <h2 className="mb-3 flex items-center gap-2 text-base font-bold text-[#1E3A8A]">
+                <Ticket className="h-5 w-5 text-[#B91C1C]" />
+                <span>একীভূত টিকিট ইনভেন্টরি (SSDUP-0001 – SSDUP-0500)</span>
+              </h2>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                <div className="rounded-xl border border-emerald-200 bg-emerald-50/60 p-3.5">
+                  <p className="text-xs font-bold text-[#286B50]">
+                    মোট একীভূত কোটা (সব চ্যানেল)
                   </p>
-                  <p className="mt-0.5 text-sm font-bold text-[#1E3A8A]">
-                    {toBengaliDigits(summary.tshirt_breakdown[sz] || 0)}
+                  <p className="mt-1 text-sm font-semibold text-slate-800">
+                    বরাদ্দ/সংরক্ষিত: {toBengaliDigits(summary.serial_pools.online_booth.used)} • বাকি:{" "}
+                    {toBengaliDigits(summary.serial_pools.online_booth.available)} • বাতিল:{" "}
+                    {toBengaliDigits(summary.serial_pools.online_booth.voided)}
                   </p>
                 </div>
-              ))}
-            </div>
-          </div>
-        </section>
+                <div className="rounded-xl border border-amber-200 bg-amber-50/50 p-3.5">
+                  <p className="text-xs font-bold text-[#D97706]">
+                    ইভেন্ট-ডে ওয়াক-ইন সেল
+                  </p>
+                  <p className="mt-1 text-sm font-semibold text-slate-800">
+                    বিক্রিত: {toBengaliDigits(summary.serial_pools.walk_in.used)} (একই ৫০০ পুল থেকে)
+                  </p>
+                </div>
+                <div className="rounded-xl border border-blue-100 bg-blue-50/50 p-3.5">
+                  <p className="text-xs font-bold text-[#1E3A8A]">
+                    প্রি-প্রিন্টেড অফলাইন স্টিকার
+                  </p>
+                  <p className="mt-1 text-sm font-semibold text-slate-800">
+                    ডিজিটাইজড: {toBengaliDigits(summary.serial_pools.paper_book.used)} (একই ৫০০ পুল থেকে)
+                  </p>
+                </div>
+              </div>
+            </section>
+
+            <section className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+              <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+                <h3 className="flex items-center gap-1.5 text-sm font-bold text-[#1E3A8A]">
+                  <Users className="h-4 w-4 text-[#D97706]" />
+                  <span>বয়সভিত্তিক সংখ্যা</span>
+                </h3>
+                <ul className="mt-3 space-y-2 text-sm">
+                  {summary.age_breakdown.map((row) => (
+                    <li
+                      key={row.code}
+                      className="flex items-center justify-between border-b border-slate-100 pb-1.5 last:border-b-0"
+                    >
+                      <span>{row.label_bn}</span>
+                      <span className="font-bold text-[#1E3A8A]">
+                        {toBengaliDigits(row.count)} জন
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+
+              <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+                <h3 className="flex items-center gap-1.5 text-sm font-bold text-[#1E3A8A]">
+                  <ClipboardList className="h-4 w-4 text-[#B91C1C]" />
+                  <span>চ্যানেলভিত্তিক পরিবার</span>
+                </h3>
+                <ul className="mt-3 space-y-2 text-sm">
+                  {Object.entries(summary.channel_breakdown).map(([ch, count]) => (
+                    <li
+                      key={ch}
+                      className="flex items-center justify-between border-b border-slate-100 pb-1.5 last:border-b-0"
+                    >
+                      <span>{channelLabels[ch] || ch}</span>
+                      <span className="font-bold text-[#1E3A8A]">
+                        {toBengaliDigits(count)}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+
+              <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+                <h3 className="flex items-center gap-1.5 text-sm font-bold text-[#1E3A8A]">
+                  <BookOpen className="h-4 w-4 text-[#D97706]" />
+                  <span>টি-শার্ট সাইজ</span>
+                </h3>
+                <div className="mt-3 grid grid-cols-3 gap-2 text-center text-xs">
+                  {(["S", "M", "L", "XL", "XXL", "NONE"] as const).map((sz) => (
+                    <div
+                      key={sz}
+                      className="rounded-xl border border-slate-200 bg-[#FFFDF7] p-2"
+                    >
+                      <p className="font-bold text-slate-700">
+                        {sz === "NONE" ? "প্রযোজ্য নয়" : sz}
+                      </p>
+                      <p className="mt-0.5 text-sm font-bold text-[#1E3A8A]">
+                        {toBengaliDigits(summary.tshirt_breakdown[sz] || 0)}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </section>
+          </>
+        )}
       </div>
     </AdminShell>
   );

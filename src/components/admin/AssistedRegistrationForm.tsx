@@ -57,11 +57,13 @@ export function AssistedRegistrationForm({
   feeTiers,
   buildings = [],
   canPaperBook,
+  canEnterPayment = true,
   initialChannel = "BOOTH_DIGITAL",
 }: {
   feeTiers: FeeTier[];
   buildings?: BuildingOption[];
   canPaperBook: boolean;
+  canEnterPayment?: boolean;
   initialChannel?: "BOOTH_DIGITAL" | "WALK_IN" | "OFFLINE_BOOK" | "OFFLINE_PREPRINTED";
 }) {
   const [selectedBuildingId, setSelectedBuildingId] = useState("");
@@ -94,7 +96,11 @@ export function AssistedRegistrationForm({
     [members, feeTiers]
   );
 
-  const effectiveAmount = amountTouched ? amountInput : String(totalFee);
+  const effectiveAmount = !canEnterPayment
+    ? "0"
+    : amountTouched
+      ? amountInput
+      : String(totalFee);
 
   function updateMember(index: number, patch: Partial<AssistedMemberDraft>) {
     setMembers((prev) =>
@@ -460,7 +466,7 @@ export function AssistedRegistrationForm({
           </span>
         </div>
 
-        {totalFee > 0 && (
+        {totalFee > 0 && canEnterPayment && (
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <select
               value={paymentMethod}
@@ -505,6 +511,11 @@ export function AssistedRegistrationForm({
               />
             )}
           </div>
+        )}
+        {totalFee > 0 && !canEnterPayment && (
+          <p className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-900">
+            পেমেন্ট গ্রহণ/যাচাই অর্থ বা হিসাব ইউজার সম্পন্ন করবেন — এই নিবন্ধনটি বকেয়া (RESERVED) হিসেবে সংরক্ষিত হবে।
+          </p>
         )}
       </div>
 

@@ -1,7 +1,8 @@
 import { redirect } from "next/navigation";
-import { AdminShell } from "@/components/admin/AdminShell";
+import { AdminAccessDenied, AdminShell } from "@/components/admin/AdminShell";
 import { OfflineCheckinClient } from "@/components/admin/OfflineCheckinClient";
 import { getOrganizerLogoSrc } from "@/lib/assets";
+import { hasPermission } from "@/lib/auth/rbac";
 import { getAdminSession } from "@/lib/auth/session";
 
 export const dynamic = "force-dynamic";
@@ -13,6 +14,13 @@ export default async function AdminCheckinPage() {
   }
 
   const logoSrc = getOrganizerLogoSrc();
+  if (!hasPermission(user, "CHECKIN")) {
+    return (
+      <AdminShell logoSrc={logoSrc} user={user} activeTab="checkin">
+        <AdminAccessDenied message="গেট চেক-ইন ও খাবার টোকেন স্ক্রিনে প্রবেশের অনুমতি আপনার নেই।" />
+      </AdminShell>
+    );
+  }
 
   return (
     <AdminShell logoSrc={logoSrc} user={user} activeTab="checkin">

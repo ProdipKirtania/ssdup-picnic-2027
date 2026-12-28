@@ -1,10 +1,10 @@
 "use client";
 
 import { useState } from "react";
-import { Loader2, Lock, Mail } from "lucide-react";
+import { Loader2, Lock, UserCheck } from "lucide-react";
 
 export function AdminLoginForm() {
-  const [email, setEmail] = useState("");
+  const [identifier, setIdentifier] = useState("");
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -18,7 +18,7 @@ export function AdminLoginForm() {
       const res = await fetch("/api/v1/admin/auth/login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email, password }),
+        body: JSON.stringify({ identifier, password }),
       });
       const data = await res.json();
       if (!res.ok) {
@@ -37,21 +37,21 @@ export function AdminLoginForm() {
     <form onSubmit={handleSubmit} className="space-y-4">
       <div>
         <label
-          htmlFor="admin-email"
+          htmlFor="admin-identifier"
           className="mb-1.5 block text-sm font-bold text-slate-800"
         >
-          কমিটি ইমেইল
+          মোবাইল নম্বর অথবা ইমেইল (User ID)
         </label>
         <div className="relative">
-          <Mail className="pointer-events-none absolute left-3.5 top-3.5 h-5 w-5 text-slate-400" />
+          <UserCheck className="pointer-events-none absolute left-3.5 top-3.5 h-5 w-5 text-slate-400" />
           <input
-            id="admin-email"
-            type="email"
+            id="admin-identifier"
+            type="text"
             required
-            autoComplete="email"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            placeholder="name@example.com"
+            autoComplete="username"
+            value={identifier}
+            onChange={(e) => setIdentifier(e.target.value)}
+            placeholder="017XXXXXXXX অথবা name@example.com"
             className="min-h-[48px] w-full rounded-xl border border-slate-300 bg-white pl-11 pr-3.5 text-base text-slate-900 focus:border-[#1E3A8A] focus:outline-none focus:ring-2 focus:ring-[#1E3A8A]/20"
           />
         </div>

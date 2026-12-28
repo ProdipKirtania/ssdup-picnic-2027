@@ -1,13 +1,30 @@
 import crypto from "crypto";
 import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
+import {
+  ALL_PERMISSIONS,
+  DEFAULT_ROLE_PERMISSIONS,
+  sanitizePermissionList,
+} from "@/lib/auth/permission-catalog";
 import { hasAnyPermission, hasFinancialAccess, isSuperAdmin } from "@/lib/auth/rbac";
+import { isValidBdPhone, normalizeBdPhone } from "@/lib/bengali";
+import {
+  authenticateMockCredentials,
+  changeMockOwnPassword,
+  MockStoreError,
+} from "@/lib/mock/store";
+import { resolveLiveSessionUserFromDb } from "@/lib/services/rbac-service";
 import {
   getSupabaseAuthClient,
   getSupabaseServerClient,
   isSupabaseConfigured,
 } from "@/lib/supabase/server";
-import type { AdminPermission, AdminSessionUser, UserRole } from "@/types/admin";
+import type {
+  AdminPermission,
+  AdminSessionUser,
+  PermissionMode,
+  UserRole,
+} from "@/types/admin";
 
 export const SESSION_COOKIE_NAME = "ssdup_admin_session";
 const SESSION_TTL_SECONDS = 60 * 60 * 12; // 12 hours
@@ -70,152 +87,210 @@ function verifyToken(token: string): SessionPayload | null {
   }
 }
 
-function safeEqual(a: string, b: string): boolean {
-  const bufA = Buffer.from(a, "utf8");
-  const bufB = Buffer.from(b, "utf8");
-  if (bufA.length !== bufB.length) return false;
-  return crypto.timingSafeEqual(bufA, bufB);
-}
-
-interface EnvAccountConfig {
-  id: string;
-  email: string;
-  password: string;
-  name_bn: string;
-  role: UserRole;
-  permissions: AdminPermission[];
-}
-
-function getMockAccountsFromEnv(): EnvAccountConfig[] {
-  const accounts: EnvAccountConfig[] = [];
-
-  if (process.env.ADMIN_LOGIN_EMAIL && process.env.ADMIN_LOGIN_PASSWORD) {
-    accounts.push({
-      id: "env-super-admin",
-      email: process.env.ADMIN_LOGIN_EMAIL.trim().toLowerCase(),
-      password: process.env.ADMIN_LOGIN_PASSWORD,
-      name_bn: process.env.ADMIN_LOGIN_NAME_BN || "সুপার অ্যাডমিন",
-      role: "SUPER_ADMIN",
-      permissions: [
-        "REGISTRATION",
-        "PAYMENT_ENTRY",
-        "PAYMENT_VERIFY",
-        "PAPER_BOOK",
-        "TICKET_PRINT",
-        "TRANSPORT",
-        "REPORTS",
-        "COMMUNICATION",
-      ],
-    });
-  }
-
-  if (process.env.COMMITTEE_LOGIN_EMAIL && process.env.COMMITTEE_LOGIN_PASSWORD) {
-    accounts.push({
-      id: "env-committee-1",
-      email: process.env.COMMITTEE_LOGIN_EMAIL.trim().toLowerCase(),
-      password: process.env.COMMITTEE_LOGIN_PASSWORD,
-      name_bn: process.env.COMMITTEE_LOGIN_NAME_BN || "কমিটি সদস্য",
-      role: "COMMITTEE",
-      permissions: [
-        "REGISTRATION",
-        "PAYMENT_ENTRY",
-        "PAYMENT_VERIFY",
-        "PAPER_BOOK",
-        "TICKET_PRINT",
-        "REPORTS",
-      ],
-    });
-  }
-
-  if (process.env.VOLUNTEER_LOGIN_EMAIL && process.env.VOLUNTEER_LOGIN_PASSWORD) {
-    accounts.push({
-      id: "env-volunteer-1",
-      email: process.env.VOLUNTEER_LOGIN_EMAIL.trim().toLowerCase(),
-      password: process.env.VOLUNTEER_LOGIN_PASSWORD,
-      name_bn: process.env.VOLUNTEER_LOGIN_NAME_BN || "স্বেচ্ছাসেবক",
-      role: "VOLUNTEER",
-      permissions: [],
-    });
-  }
-
-  return accounts;
-}
-
 export async function authenticateAdminCredentials(
-  email: string,
+  identifier: string,
   password: string
 ): Promise<AdminSessionUser | null> {
-  const normalizedEmail = email.trim().toLowerCase();
+  const trimmed = identifier.trim();
+  const normalizedEmail = trimmed.toLowerCase();
+  const normalizedPhone = normalizeBdPhone(trimmed);
+  const phoneLookup = isValidBdPhone(normalizedPhone) ? normalizedPhone : null;
 
   if (isSupabaseConfigured()) {
     const authClient = getSupabaseAuthClient();
     const supabase = getSupabaseServerClient();
     if (!authClient || !supabase) return null;
 
+    // 1. Pre-lookup by phone or email in public.users so mobile-number login works
+    let preProfile: {
+      id: string;
+      auth_user_id: string | null;
+      email: string | null;
+      auth_email: string | null;
+      phone: string | null;
+      full_name_bn: string;
+      role_code: string;
+      permission_mode: string | null;
+      permissions: string[] | null;
+      is_active: boolean;
+    } | null = null;
+
+    if (phoneLookup) {
+      const { data } = await supabase
+        .from("users")
+        .select(
+          "id, auth_user_id, email, auth_email, phone, full_name_bn, role_code, permission_mode, permissions, is_active"
+        )
+        .eq("phone", phoneLookup)
+        .maybeSingle();
+      preProfile = data;
+      if (!preProfile || !preProfile.is_active) {
+        return null;
+      }
+    } else {
+      const { data } = await supabase
+        .from("users")
+        .select(
+          "id, auth_user_id, email, auth_email, phone, full_name_bn, role_code, permission_mode, permissions, is_active"
+        )
+        .ilike("email", normalizedEmail)
+        .maybeSingle();
+      preProfile = data;
+      if (preProfile && !preProfile.is_active) {
+        return null;
+      }
+    }
+
+    const signInEmail =
+      preProfile?.auth_email || preProfile?.email || normalizedEmail;
+
     const { data: authData, error: authErr } =
       await authClient.auth.signInWithPassword({
-        email: normalizedEmail,
+        email: signInEmail,
         password,
       });
 
     if (authErr || !authData.user) {
       console.error(
-        `Supabase admin signIn failed for ${normalizedEmail}:`,
+        `Supabase admin signIn failed for ${trimmed}:`,
         authErr?.message || "No user returned"
       );
       return null;
     }
 
-    const { data: byAuthId, error: byAuthErr } = await supabase
-      .from("users")
-      .select("id, email, full_name_bn, role_code, permissions, is_active")
-      .eq("auth_user_id", authData.user.id)
-      .maybeSingle();
+    let profile = preProfile;
+    if (!profile) {
+      const { data: byAuthId } = await supabase
+        .from("users")
+        .select(
+          "id, auth_user_id, email, auth_email, phone, full_name_bn, role_code, permission_mode, permissions, is_active"
+        )
+        .eq("auth_user_id", authData.user.id)
+        .maybeSingle();
+      profile = byAuthId;
+    }
 
-    const profileRes =
-      byAuthId
-        ? { data: byAuthId, error: null }
-        : await supabase
-            .from("users")
-            .select("id, email, full_name_bn, role_code, permissions, is_active")
-            .ilike("email", normalizedEmail)
-            .maybeSingle();
-
-    if (profileRes.error || !profileRes.data || !profileRes.data.is_active) {
+    if (!profile || !profile.is_active) {
       console.error(
-        `Admin profile lookup failed for ${normalizedEmail}:`,
-        byAuthErr?.message ||
-          profileRes.error?.message ||
-          (!profileRes.data ? "User row missing in public.users" : "User inactive")
+        `Admin profile lookup failed for ${trimmed}:`,
+        !profile ? "User row missing in public.users" : "User inactive"
       );
       return null;
     }
 
-    const profile = profileRes.data;
+    await supabase
+      .from("users")
+      .update({ last_login_at: new Date().toISOString() })
+      .eq("id", profile.id)
+      .then(() => null, () => null);
+
+    const roleCode = profile.role_code as UserRole;
+    const permissionMode = (profile.permission_mode ||
+      "ROLE_DEFAULT") as PermissionMode;
+
+    let effectivePermissions: AdminPermission[];
+    if (roleCode === "SUPER_ADMIN") {
+      effectivePermissions = [...ALL_PERMISSIONS];
+    } else if (permissionMode === "CUSTOM") {
+      effectivePermissions = sanitizePermissionList(profile.permissions || []);
+    } else {
+      const { data: rpRow } = await supabase
+        .from("role_permissions")
+        .select("permissions")
+        .eq("role_code", roleCode)
+        .maybeSingle();
+      effectivePermissions = rpRow?.permissions
+        ? sanitizePermissionList(rpRow.permissions)
+        : [...DEFAULT_ROLE_PERMISSIONS[roleCode]];
+    }
+
     return {
       id: profile.id,
-      email: profile.email,
+      email: profile.email || profile.phone || signInEmail,
+      phone: profile.phone ?? null,
       name_bn: profile.full_name_bn,
-      role: profile.role_code as UserRole,
-      permissions: (profile.permissions || []) as AdminPermission[],
+      role: roleCode,
+      permission_mode: permissionMode,
+      permissions: effectivePermissions,
     };
   }
 
-  const accounts = getMockAccountsFromEnv();
-  const matched = accounts.find(
-    (acc) => acc.email === normalizedEmail && safeEqual(acc.password, password)
-  );
-  if (!matched) {
-    return null;
+  return authenticateMockCredentials(trimmed, password);
+}
+
+export async function changeAdminOwnPassword(
+  actor: AdminSessionUser,
+  currentPassword: string,
+  newPassword: string
+): Promise<void> {
+  if (!isSupabaseConfigured()) {
+    changeMockOwnPassword(actor, currentPassword, newPassword);
+    return;
   }
 
-  return {
-    id: matched.id,
-    email: matched.email,
-    name_bn: matched.name_bn,
-    role: matched.role,
-    permissions: matched.permissions,
-  };
+  const authClient = getSupabaseAuthClient();
+  const supabase = getSupabaseServerClient();
+  if (!authClient || !supabase) {
+    throw new Error("Supabase is not configured");
+  }
+
+  const { data: userRow, error: userErr } = await supabase
+    .from("users")
+    .select("id, auth_user_id, email, auth_email, phone, is_active")
+    .eq("id", actor.id)
+    .maybeSingle();
+
+  if (userErr || !userRow || !userRow.is_active || !userRow.auth_user_id) {
+    throw new MockStoreError("USER_NOT_FOUND", "অ্যাকাউন্ট পাওয়া যায়নি।", 404);
+  }
+
+  const signInEmail = userRow.auth_email || userRow.email;
+  if (!signInEmail) {
+    throw new MockStoreError("AUTH_EMAIL_MISSING", "অ্যাকাউন্ট ইমেইল পাওয়া যায়নি।", 400);
+  }
+
+  const { error: verifyErr } = await authClient.auth.signInWithPassword({
+    email: signInEmail,
+    password: currentPassword,
+  });
+  if (verifyErr) {
+    throw new MockStoreError(
+      "INVALID_CURRENT_PASSWORD",
+      "বর্তমান পাসওয়ার্ড সঠিক নয়।",
+      400
+    );
+  }
+
+  const { error: updErr } = await supabase.auth.admin.updateUserById(
+    userRow.auth_user_id,
+    { password: newPassword }
+  );
+  if (updErr) {
+    throw new MockStoreError("PASSWORD_UPDATE_FAILED", updErr.message, 400);
+  }
+
+  await supabase
+    .from("users")
+    .update({ must_change_password: false, updated_at: new Date().toISOString() })
+    .eq("id", actor.id);
+
+  const { data: ev } = await supabase
+    .from("events")
+    .select("id")
+    .eq("slug", "ananda-bhromon-2027")
+    .maybeSingle();
+  if (ev?.id) {
+    await supabase.from("audit_logs").insert({
+      event_id: ev.id,
+      actor_type: actor.role,
+      actor_id: actor.id,
+      actor_name: actor.name_bn,
+      action: "USER_OWN_PASSWORD_CHANGED",
+      entity_type: "users",
+      entity_id: actor.id,
+      details: { email: userRow.email, phone: userRow.phone },
+    });
+  }
 }
 
 export function createSignedSessionCookieValue(user: AdminSessionUser): string {
@@ -278,13 +353,8 @@ export async function getAdminSession(): Promise<AdminSessionUser | null> {
   if (!token) return null;
   const payload = verifyToken(token);
   if (!payload) return null;
-  return {
-    id: payload.id,
-    email: payload.email,
-    name_bn: payload.name_bn,
-    role: payload.role,
-    permissions: payload.permissions,
-  };
+  // Always resolve live role, active flag & permissions so Super Admin updates take effect immediately
+  return resolveLiveSessionUserFromDb(payload.id);
 }
 
 export async function requireAdminApiAccess(options?: {

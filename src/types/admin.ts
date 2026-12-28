@@ -8,24 +8,75 @@ import type {
   TShirtSize,
 } from "@/types/picnic";
 
-export type UserRole = "SUPER_ADMIN" | "COMMITTEE" | "VOLUNTEER";
+export type UserRole =
+  | "SUPER_ADMIN"
+  | "COMMITTEE"
+  | "VOLUNTEER"
+  | "HISHAB"
+  | "TICKET_ASSISTANT";
+
+export type PermissionMode = "ROLE_DEFAULT" | "CUSTOM";
 
 export type AdminPermission =
-  | "REGISTRATION"
-  | "PAYMENT_ENTRY"
+  | "DASHBOARD"
+  | "DASHBOARD_OPS"
+  | "DASHBOARD_FINANCE"
+  | "FINANCE_DASHBOARD"
   | "PAYMENT_VERIFY"
-  | "PAPER_BOOK"
-  | "TICKET_PRINT"
-  | "TRANSPORT"
+  | "PAYMENT_ENTRY"
+  | "CASH_HANDOVER"
+  | "FINANCE_EXPENSES"
+  | "FINANCE_DONATIONS"
   | "REPORTS"
-  | "COMMUNICATION";
+  | "REGISTRATION"
+  | "ASSISTED_REGISTRATION"
+  | "TICKET_SEARCH"
+  | "TICKET_PRINT"
+  | "PAPER_BOOK"
+  | "CHECKIN"
+  | "TRANSPORT"
+  | "RAFFLE"
+  | "COMMITTEE_MANAGE"
+  | "FOOD_ACTIVITIES_MANAGE"
+  | "COMMUNICATION"
+  | "AUDIT_LOGS"
+  | "SYSTEM_SETTINGS";
 
 export interface AdminSessionUser {
   id: string;
   email: string;
+  phone?: string | null;
   name_bn: string;
   role: UserRole;
+  permission_mode?: PermissionMode;
   permissions: AdminPermission[];
+}
+
+export interface AdminUserAccountRecord {
+  id: string;
+  auth_user_id: string | null;
+  email: string | null;
+  phone: string | null;
+  full_name_bn: string;
+  role_code: UserRole;
+  permission_mode: PermissionMode;
+  permissions: AdminPermission[];
+  effective_permissions: AdminPermission[];
+  is_active: boolean;
+  must_change_password: boolean;
+  last_login_at: string | null;
+  created_at: string;
+  updated_at: string;
+  is_env_seeded?: boolean;
+}
+
+export interface RolePermissionTemplateRecord {
+  role_code: UserRole;
+  label_bn: string;
+  description_bn: string;
+  permissions: AdminPermission[];
+  updated_by_name: string;
+  updated_at: string;
 }
 
 export interface AdminParticipantRecord {
@@ -218,6 +269,8 @@ export interface BuildingSummaryReportRow {
 }
 
 export interface AdminDashboardSummary {
+  can_view_ops?: boolean;
+  can_view_finance?: boolean;
   total_registrations: number;
   total_families: number;
   total_participants: number;

@@ -10,7 +10,9 @@ export const dynamic = "force-dynamic";
  * Strictly excludes financial amounts, payment TrxIDs, and sensitive personal details.
  */
 export async function GET() {
-  const { errorResponse } = await requireAdminApiAccess();
+  const { errorResponse } = await requireAdminApiAccess({
+    anyPermission: ["CHECKIN"],
+  });
   if (errorResponse) return errorResponse;
 
   try {

@@ -6,8 +6,7 @@ export const dynamic = "force-dynamic";
 
 export async function GET() {
   const { errorResponse } = await requireAdminApiAccess({
-    anyPermission: ["REPORTS"],
-    requireFinance: true,
+    anyPermission: ["AUDIT_LOGS"],
   });
   if (errorResponse) return errorResponse;
 

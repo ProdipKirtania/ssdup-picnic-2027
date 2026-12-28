@@ -108,7 +108,8 @@ async function recalculateSupabaseRegistrationTotals(
 
 export async function sbGetAdminDashboard(
   supabase: SupabaseClient,
-  includeFinance: boolean
+  includeFinance: boolean,
+  includeOps = true
 ): Promise<AdminDashboardSummary> {
   const eventId = await getActiveEventIdFromSupabase(supabase);
   await supabase.rpc("sweep_expired_ticket_reservations", { p_event_id: eventId });
@@ -240,44 +241,64 @@ export async function sbGetAdminDashboard(
   }
 
   return {
-    total_registrations: activeRegs.length,
-    total_families: activeRegs.length,
-    total_participants: activeParticipants.length,
-    age_breakdown: (tiersRes.data || []).map((t) => ({
-      code: t.code,
-      label_bn: t.label_bn,
-      count: ageMap.get(t.code) || 0,
-    })),
-    food_breakdown: foodBreakdown,
-    tshirt_breakdown: tshirtBreakdown,
-    channel_breakdown: channelBreakdown,
-    serial_pools: {
-      online_booth: {
-        total: 500,
-        used: usedUnified,
-        available: availableUnified,
-        voided: cancelledUnified,
-      },
-      walk_in: {
-        total: 0,
-        used: invRows.filter(
-          (i) => i.sales_channel === "WALK_IN" && i.inventory_status !== "AVAILABLE"
-        ).length,
-        available: availableUnified,
-        voided: 0,
-      },
-      paper_book: {
-        total: 0,
-        used: invRows.filter(
-          (i) =>
-            (i.sales_channel === "OFFLINE_PREPRINTED" ||
-              i.sales_channel === "OFFLINE_BOOK") &&
-            i.inventory_status !== "AVAILABLE"
-        ).length,
-        available: availableUnified,
-        voided: 0,
-      },
-    },
+    can_view_ops: includeOps,
+    can_view_finance: includeFinance,
+    total_registrations: includeOps ? activeRegs.length : 0,
+    total_families: includeOps ? activeRegs.length : 0,
+    total_participants: includeOps ? activeParticipants.length : 0,
+    age_breakdown: includeOps
+      ? (tiersRes.data || []).map((t) => ({
+          code: t.code,
+          label_bn: t.label_bn,
+          count: ageMap.get(t.code) || 0,
+        }))
+      : [],
+    food_breakdown: includeOps ? foodBreakdown : { non_veg: 0, veg: 0 },
+    tshirt_breakdown: includeOps
+      ? tshirtBreakdown
+      : { S: 0, M: 0, L: 0, XL: 0, XXL: 0, NONE: 0 },
+    channel_breakdown: includeOps
+      ? channelBreakdown
+      : {
+          ONLINE_SELF: 0,
+          BOOTH_DIGITAL: 0,
+          WALK_IN: 0,
+          OFFLINE_BOOK: 0,
+          OFFLINE_PREPRINTED: 0,
+        },
+    serial_pools: includeOps
+      ? {
+          online_booth: {
+            total: 500,
+            used: usedUnified,
+            available: availableUnified,
+            voided: cancelledUnified,
+          },
+          walk_in: {
+            total: 0,
+            used: invRows.filter(
+              (i) => i.sales_channel === "WALK_IN" && i.inventory_status !== "AVAILABLE"
+            ).length,
+            available: availableUnified,
+            voided: 0,
+          },
+          paper_book: {
+            total: 0,
+            used: invRows.filter(
+              (i) =>
+                (i.sales_channel === "OFFLINE_PREPRINTED" ||
+                  i.sales_channel === "OFFLINE_BOOK") &&
+                i.inventory_status !== "AVAILABLE"
+            ).length,
+            available: availableUnified,
+            voided: 0,
+          },
+        }
+      : {
+          online_booth: { total: 500, used: 0, available: 0, voided: 0 },
+          walk_in: { total: 0, used: 0, available: 0, voided: 0 },
+          paper_book: { total: 0, used: 0, available: 0, voided: 0 },
+        },
     financial_summary: financialSummary,
   };
 }

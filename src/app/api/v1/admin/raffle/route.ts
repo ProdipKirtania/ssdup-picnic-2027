@@ -43,7 +43,7 @@ const resetSchema = z.object({
 
 export async function GET(req: NextRequest) {
   const { errorResponse } = await requireAdminApiAccess({
-    anyPermission: ["REGISTRATION", "REPORTS", "COMMUNICATION"],
+    anyPermission: ["RAFFLE"],
   });
   if (errorResponse) return errorResponse;
 
@@ -69,7 +69,7 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   const { user, errorResponse } = await requireAdminApiAccess({
-    anyPermission: ["REGISTRATION", "REPORTS", "COMMUNICATION"],
+    anyPermission: ["RAFFLE"],
   });
   if (errorResponse) return errorResponse;
 

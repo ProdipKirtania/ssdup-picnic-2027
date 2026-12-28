@@ -21,6 +21,8 @@ export default async function AdminRegistrationsPage() {
   const canView =
     isSuperAdmin(user) ||
     hasPermission(user, "REGISTRATION") ||
+    hasPermission(user, "ASSISTED_REGISTRATION") ||
+    hasPermission(user, "TICKET_SEARCH") ||
     hasPermission(user, "REPORTS");
 
   if (!canView) {

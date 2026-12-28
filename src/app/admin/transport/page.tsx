@@ -14,8 +14,7 @@ export default async function AdminTransportPage() {
   }
 
   const logoSrc = getOrganizerLogoSrc();
-  const allowed =
-    hasPermission(user, "TRANSPORT") || hasPermission(user, "REGISTRATION");
+  const allowed = hasPermission(user, "TRANSPORT");
 
   if (!allowed) {
     return (

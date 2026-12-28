@@ -44,9 +44,9 @@
 ## ৩. লাইভ Supabase PostgreSQL ও Vercel ডিপ্লয়মেন্ট গাইড
 
 1. **Supabase প্রোজেক্ট তৈরি ও SQL মাইগ্রেশন রান করুন (সঠিক ক্রম):**
-   Supabase SQL Editor অথবা CLI দিয়ে প্রথমে `001`, তারপর `supabase/seed.sql`, এবং এরপর `002` থেকে `018` পর্যন্ত ফাইলগুলো পরপর রান করুন:
+   Supabase SQL Editor অথবা CLI দিয়ে প্রথমে `001`, তারপর `supabase/seed.sql`, এবং এরপর `002` থেকে `020` পর্যন্ত ফাইলগুলো পরপর রান করুন:
    - `001_phase1_foundation.sql`
-   - **`supabase/seed.sql`** *(অবশ্যই `004`–`018`-এর আগে রান করতে হবে, যাতে `events` রো ও ফি-স্ট্রাকচার তৈরি হয়)*
+   - **`supabase/seed.sql`** *(অবশ্যই `004`–`020`-এর আগে রান করতে হবে, যাতে `events` রো ও ফি-স্ট্রাকচার তৈরি হয়)*
    - `002_phase2_admin_finance.sql`
    - `003_phase3_tickets_qr_print.sql`
    - `004_committee_showcase.sql`
@@ -65,9 +65,10 @@
    - `017_committee_member_phone.sql`
    - `018_supabase_repair_and_extensions_path.sql`
    - `019_committee_level4_upadeshta_mandali.sql`
+   - `020_rbac_roles_and_granular_permissions.sql`
 
-2. **অ্যাডমিন / কমিটি / স্বেচ্ছাসেবক ইউজার তৈরি:**
-   Supabase Authentication-এ ইউজার তৈরি করে `public.users` টেবিলে সংশ্লিষ্ট `role_code` (`SUPER_ADMIN`, `COMMITTEE`, `VOLUNTEER`) ও `permissions` অ্যারে যুক্ত করুন।
+2. **অ্যাডমিন / কমিটি / হিসাব / টিকেট অ্যাসিস্ট্যান্ট / স্বেচ্ছাসেবক ইউজার তৈরি:**
+   Supabase Authentication-এ ইউজার তৈরি করে `public.users` টেবিলে সংশ্লিষ্ট `role_code` (`SUPER_ADMIN`, `COMMITTEE`, `HISHAB`, `TICKET_ASSISTANT`, `VOLUNTEER`) যুক্ত করুন, অথবা সুপার অ্যাডমিন হিসেবে `/admin/roles` থেকে সরাসরি ইউজার ও পারমিশন তৈরি/কনফিগার করুন।
 
 3. **এনভায়রনমেন্ট ভ্যারিয়েবল (`USE_LOCAL_MOCK=false`):**
    Vercel / প্রোডাকশন পরিবেশে নিচের ভ্যারিয়েবলগুলো সেট করুন:

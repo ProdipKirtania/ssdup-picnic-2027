@@ -18,11 +18,7 @@ export default async function AdminReportsPage() {
   }
 
   const logoSrc = getOrganizerLogoSrc();
-  const allowed =
-    isSuperAdmin(user) ||
-    hasPermission(user, "REPORTS") ||
-    hasPermission(user, "REGISTRATION") ||
-    hasFinancialAccess(user);
+  const allowed = isSuperAdmin(user) || hasPermission(user, "REPORTS");
 
   if (!allowed) {
     return (

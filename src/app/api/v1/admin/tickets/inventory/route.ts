@@ -12,7 +12,7 @@ export const dynamic = "force-dynamic";
 
 export async function GET() {
   const { user, errorResponse } = await requireAdminApiAccess({
-    anyPermission: ["REGISTRATION", "TICKET_PRINT", "PAPER_BOOK", "REPORTS"],
+    anyPermission: ["TICKET_PRINT", "TICKET_SEARCH", "PAPER_BOOK"],
   });
   if (errorResponse) return errorResponse;
 
@@ -26,7 +26,7 @@ export async function GET() {
 
 export async function POST(req: NextRequest) {
   const { user, errorResponse } = await requireAdminApiAccess({
-    anyPermission: ["REGISTRATION", "TICKET_PRINT"],
+    anyPermission: ["TICKET_PRINT"],
   });
   if (errorResponse) return errorResponse;
 

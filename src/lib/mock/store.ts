@@ -46,8 +46,10 @@ import type {
 import type {
   AdminDashboardSummary,
   AdminPaymentRecord,
+  AdminPermission,
   AdminRegistrationRecord,
   AdminSessionUser,
+  AdminUserAccountRecord,
   AuditLogRecord,
   BuildingSummaryReportRow,
   CashHandoverRecord,
@@ -57,12 +59,22 @@ import type {
   ExpenseCategory,
   ExpenseRecord,
   PaperBookSerialStatus,
+  PermissionMode,
+  RolePermissionTemplateRecord,
   TicketBookRecord,
+  UserRole,
 } from "@/types/admin";
+import {
+  ALL_PERMISSIONS,
+  DEFAULT_ROLE_PERMISSIONS,
+  ROLE_META,
+  sanitizePermissionList,
+} from "@/lib/auth/permission-catalog";
 import {
   getPaymentMethodLabelBn,
   getPaymentStatusLabelBn,
   getRegistrationStatusLabelBn,
+  isValidBdPhone,
   normalizeBdPhone,
 } from "@/lib/bengali";
 import { hasFinancialAccess } from "@/lib/auth/rbac";
@@ -232,6 +244,31 @@ interface MockQrTokenRecord {
   created_at: string;
 }
 
+interface MockUserRecord {
+  id: string;
+  auth_user_id: string | null;
+  email: string | null;
+  phone: string | null;
+  full_name_bn: string;
+  password_hash: string;
+  role_code: UserRole;
+  permission_mode: PermissionMode;
+  permissions: AdminPermission[];
+  is_active: boolean;
+  must_change_password: boolean;
+  last_login_at: string | null;
+  created_at: string;
+  updated_at: string;
+  is_env_seeded?: boolean;
+}
+
+interface MockRolePermissionRecord {
+  role_code: UserRole;
+  permissions: AdminPermission[];
+  updated_by_name: string;
+  updated_at: string;
+}
+
 interface MockDbState {
   families: MockFamily[];
   registrations: MockRegistration[];
@@ -266,6 +303,8 @@ interface MockDbState {
   reservationTtlMinutes?: number;
   raffleDraws?: RaffleDrawRecord[];
   raffleWinners?: RaffleWinnerRecord[];
+  rolePermissions?: Record<UserRole, MockRolePermissionRecord>;
+  users?: MockUserRecord[];
 }
 
 const DATA_DIR = path.join(process.cwd(), ".data");
@@ -275,8 +314,113 @@ const globalForMock = globalThis as unknown as {
   __ssdupMockState?: MockDbState;
 };
 
+function hashMockPassword(password: string): string {
+  const salt = crypto.randomBytes(16).toString("hex");
+  const derived = crypto.scryptSync(password, salt, 64).toString("hex");
+  return `${salt}:${derived}`;
+}
+
+function verifyMockPassword(password: string, storedHash: string): boolean {
+  const parts = storedHash.split(":");
+  if (parts.length !== 2) return false;
+  const [salt, hashHex] = parts;
+  if (!salt || !hashHex) return false;
+  try {
+    const derived = crypto.scryptSync(password, salt, 64);
+    const storedBuf = Buffer.from(hashHex, "hex");
+    if (derived.length !== storedBuf.length) return false;
+    return crypto.timingSafeEqual(derived, storedBuf);
+  } catch {
+    return false;
+  }
+}
+
+function ensureRbacState(state: MockDbState): void {
+  const now = new Date().toISOString();
+  const roles: UserRole[] = [
+    "SUPER_ADMIN",
+    "COMMITTEE",
+    "HISHAB",
+    "TICKET_ASSISTANT",
+    "VOLUNTEER",
+  ];
+  if (!state.rolePermissions) {
+    state.rolePermissions = {} as Record<UserRole, MockRolePermissionRecord>;
+  }
+  for (const r of roles) {
+    if (!state.rolePermissions[r]) {
+      state.rolePermissions[r] = {
+        role_code: r,
+        permissions: [...DEFAULT_ROLE_PERMISSIONS[r]],
+        updated_by_name: "System Default",
+        updated_at: now,
+      };
+    } else if (r === "SUPER_ADMIN") {
+      state.rolePermissions[r].permissions = [...ALL_PERMISSIONS];
+    }
+  }
+
+  if (!Array.isArray(state.users)) {
+    state.users = [];
+  }
+
+  const envSeeds: Array<{
+    id: string;
+    email?: string;
+    password?: string;
+    name: string;
+    role: UserRole;
+  }> = [
+    {
+      id: "env-super-admin-1",
+      email: process.env.ADMIN_LOGIN_EMAIL?.trim().toLowerCase(),
+      password: process.env.ADMIN_LOGIN_PASSWORD,
+      name: process.env.ADMIN_LOGIN_NAME_BN || "সুপার অ্যাডমিন",
+      role: "SUPER_ADMIN",
+    },
+    {
+      id: "env-committee-1",
+      email: process.env.COMMITTEE_LOGIN_EMAIL?.trim().toLowerCase(),
+      password: process.env.COMMITTEE_LOGIN_PASSWORD,
+      name: process.env.COMMITTEE_LOGIN_NAME_BN || "কমিটি সদস্য",
+      role: "COMMITTEE",
+    },
+    {
+      id: "env-volunteer-1",
+      email: process.env.VOLUNTEER_LOGIN_EMAIL?.trim().toLowerCase(),
+      password: process.env.VOLUNTEER_LOGIN_PASSWORD,
+      name: process.env.VOLUNTEER_LOGIN_NAME_BN || "স্বেচ্ছাসেবক",
+      role: "VOLUNTEER",
+    },
+  ];
+
+  for (const seed of envSeeds) {
+    if (!seed.email || !seed.password) continue;
+    const existing = state.users.find((u) => u.id === seed.id);
+    if (!existing) {
+      state.users.push({
+        id: seed.id,
+        auth_user_id: null,
+        email: seed.email,
+        phone: null,
+        full_name_bn: seed.name,
+        password_hash: hashMockPassword(seed.password),
+        role_code: seed.role,
+        permission_mode: "ROLE_DEFAULT",
+        permissions: [...DEFAULT_ROLE_PERMISSIONS[seed.role]],
+        is_active: true,
+        must_change_password: false,
+        last_login_at: null,
+        created_at: now,
+        updated_at: now,
+        is_env_seeded: true,
+      });
+    }
+  }
+}
+
 function createEmptyState(): MockDbState {
-  return {
+  const empty: MockDbState = {
     families: [],
     registrations: [],
     participants: [],
@@ -310,6 +454,8 @@ function createEmptyState(): MockDbState {
     raffleDraws: [],
     raffleWinners: [],
   };
+  ensureRbacState(empty);
+  return empty;
 }
 
 function ensureAdultMusicalChair(
@@ -671,7 +817,11 @@ function normalizeState(raw: Partial<MockDbState>): MockDbState {
     ticketLifecycleLogs: raw.ticketLifecycleLogs ?? [],
     raffleDraws: raw.raffleDraws ?? [],
     raffleWinners: raw.raffleWinners ?? [],
+    rolePermissions: raw.rolePermissions,
+    users: raw.users,
   };
+
+  ensureRbacState(state);
 
   if (state.ticketInventory.length < 500) {
     reconcileUnified500InventoryInState(state);
@@ -1705,7 +1855,8 @@ export function lookupMockRegistrationStatus(
 // ============================================================================
 
 export function getMockAdminDashboard(
-  includeFinance: boolean
+  includeFinance: boolean,
+  includeOps = true
 ): AdminDashboardSummary {
   const state = loadState();
   const activeRegs = state.registrations.filter(
@@ -1799,37 +1950,57 @@ export function getMockAdminDashboard(
   }
 
   return {
-    total_registrations: activeRegs.length,
-    total_families: activeRegs.length,
-    total_participants: activeParticipants.length,
-    age_breakdown: DEFAULT_FEE_TIERS.map((t) => ({
-      code: t.code,
-      label_bn: t.label_bn,
-      count: ageMap.get(t.code) || 0,
-    })),
-    food_breakdown: foodBreakdown,
-    tshirt_breakdown: tshirtBreakdown,
-    channel_breakdown: channelBreakdown,
-    serial_pools: {
-      online_booth: {
-        total: 400,
-        used: usedOnline,
-        available: availableOnline,
-        voided: voidOnline,
-      },
-      walk_in: {
-        total: 100,
-        used: usedWalkIn,
-        available: availableWalkIn,
-        voided: voidWalkIn,
-      },
-      paper_book: {
-        total: 500,
-        used: usedPaper,
-        available: availablePaper,
-        voided: voidPaper,
-      },
-    },
+    can_view_ops: includeOps,
+    can_view_finance: includeFinance,
+    total_registrations: includeOps ? activeRegs.length : 0,
+    total_families: includeOps ? activeRegs.length : 0,
+    total_participants: includeOps ? activeParticipants.length : 0,
+    age_breakdown: includeOps
+      ? DEFAULT_FEE_TIERS.map((t) => ({
+          code: t.code,
+          label_bn: t.label_bn,
+          count: ageMap.get(t.code) || 0,
+        }))
+      : [],
+    food_breakdown: includeOps ? foodBreakdown : { non_veg: 0, veg: 0 },
+    tshirt_breakdown: includeOps
+      ? tshirtBreakdown
+      : { S: 0, M: 0, L: 0, XL: 0, XXL: 0, NONE: 0 },
+    channel_breakdown: includeOps
+      ? channelBreakdown
+      : {
+          ONLINE_SELF: 0,
+          BOOTH_DIGITAL: 0,
+          WALK_IN: 0,
+          OFFLINE_BOOK: 0,
+          OFFLINE_PREPRINTED: 0,
+        },
+    serial_pools: includeOps
+      ? {
+          online_booth: {
+            total: 400,
+            used: usedOnline,
+            available: availableOnline,
+            voided: voidOnline,
+          },
+          walk_in: {
+            total: 100,
+            used: usedWalkIn,
+            available: availableWalkIn,
+            voided: voidWalkIn,
+          },
+          paper_book: {
+            total: 500,
+            used: usedPaper,
+            available: availablePaper,
+            voided: voidPaper,
+          },
+        }
+      : {
+          online_booth: { total: 400, used: 0, available: 0, voided: 0 },
+          walk_in: { total: 100, used: 0, available: 0, voided: 0 },
+          paper_book: { total: 500, used: 0, available: 0, voided: 0 },
+        },
     financial_summary: financialSummary,
   };
 }
@@ -6721,4 +6892,425 @@ export function resetMockRaffleSession(
   );
   saveState(state);
   return getMockRaffleOverview();
+}
+
+// ============================================================================
+// RBAC ROLES, PERMISSIONS & USER ACCOUNT MANAGEMENT (LOCAL MOCK MODE)
+// ============================================================================
+
+function computeEffectivePermissionsForMock(
+  state: MockDbState,
+  user: MockUserRecord
+): AdminPermission[] {
+  if (user.role_code === "SUPER_ADMIN") {
+    return [...ALL_PERMISSIONS];
+  }
+  if (user.permission_mode === "CUSTOM") {
+    return sanitizePermissionList(user.permissions);
+  }
+  const tpl = state.rolePermissions?.[user.role_code];
+  return tpl
+    ? sanitizePermissionList(tpl.permissions)
+    : [...DEFAULT_ROLE_PERMISSIONS[user.role_code]];
+}
+
+function toPublicMockUserRecord(
+  state: MockDbState,
+  user: MockUserRecord
+): AdminUserAccountRecord {
+  return {
+    id: user.id,
+    auth_user_id: user.auth_user_id,
+    email: user.email,
+    phone: user.phone,
+    full_name_bn: user.full_name_bn,
+    role_code: user.role_code,
+    permission_mode: user.permission_mode,
+    permissions: sanitizePermissionList(user.permissions),
+    effective_permissions: computeEffectivePermissionsForMock(state, user),
+    is_active: user.is_active,
+    must_change_password: user.must_change_password,
+    last_login_at: user.last_login_at,
+    created_at: user.created_at,
+    updated_at: user.updated_at,
+    is_env_seeded: user.is_env_seeded,
+  };
+}
+
+export function authenticateMockCredentials(
+  identifier: string,
+  password: string
+): AdminSessionUser | null {
+  const state = loadState();
+  const trimmed = identifier.trim();
+  const normalizedEmail = trimmed.toLowerCase();
+  const normalizedPhone = normalizeBdPhone(trimmed);
+  const phoneLookup = isValidBdPhone(normalizedPhone) ? normalizedPhone : null;
+
+  const user = (state.users || []).find((u) => {
+    if (!u.is_active) return false;
+    const emailMatch = u.email && u.email.toLowerCase() === normalizedEmail;
+    const phoneMatch = phoneLookup && u.phone && u.phone === phoneLookup;
+    return Boolean(emailMatch || phoneMatch);
+  });
+
+  if (!user || !verifyMockPassword(password, user.password_hash)) {
+    return null;
+  }
+
+  user.last_login_at = new Date().toISOString();
+  saveState(state);
+
+  return {
+    id: user.id,
+    email: user.email || user.phone || "",
+    phone: user.phone,
+    name_bn: user.full_name_bn,
+    role: user.role_code,
+    permission_mode: user.permission_mode,
+    permissions: computeEffectivePermissionsForMock(state, user),
+  };
+}
+
+export function resolveMockSessionUserById(
+  userId: string
+): AdminSessionUser | null {
+  const state = loadState();
+  const user = (state.users || []).find((u) => u.id === userId);
+  if (!user || !user.is_active) return null;
+
+  return {
+    id: user.id,
+    email: user.email || user.phone || "",
+    phone: user.phone,
+    name_bn: user.full_name_bn,
+    role: user.role_code,
+    permission_mode: user.permission_mode,
+    permissions: computeEffectivePermissionsForMock(state, user),
+  };
+}
+
+export function changeMockOwnPassword(
+  actor: AdminSessionUser,
+  currentPassword: string,
+  newPassword: string
+): void {
+  const state = loadState();
+  const user = (state.users || []).find((u) => u.id === actor.id);
+  if (!user || !user.is_active) {
+    throw new MockStoreError("USER_NOT_FOUND", "অ্যাকাউন্ট পাওয়া যায়নি।", 404);
+  }
+  if (!verifyMockPassword(currentPassword, user.password_hash)) {
+    throw new MockStoreError(
+      "INVALID_CURRENT_PASSWORD",
+      "বর্তমান পাসওয়ার্ড সঠিক নয়।",
+      400
+    );
+  }
+
+  user.password_hash = hashMockPassword(newPassword);
+  user.must_change_password = false;
+  user.updated_at = new Date().toISOString();
+
+  appendAudit(
+    state,
+    { type: actor.role, id: actor.id, name: actor.name_bn },
+    "USER_OWN_PASSWORD_CHANGED",
+    "users",
+    user.id,
+    { email: user.email, phone: user.phone }
+  );
+  saveState(state);
+}
+
+export function getMockRbacOverview(): {
+  roles: RolePermissionTemplateRecord[];
+  users: AdminUserAccountRecord[];
+} {
+  const state = loadState();
+  const order: UserRole[] = [
+    "SUPER_ADMIN",
+    "HISHAB",
+    "TICKET_ASSISTANT",
+    "COMMITTEE",
+    "VOLUNTEER",
+  ];
+  const roles: RolePermissionTemplateRecord[] = order.map((code) => {
+    const rec = state.rolePermissions![code];
+    return {
+      role_code: code,
+      label_bn: ROLE_META[code].label_bn,
+      description_bn: ROLE_META[code].description_bn,
+      permissions:
+        code === "SUPER_ADMIN"
+          ? [...ALL_PERMISSIONS]
+          : sanitizePermissionList(rec.permissions),
+      updated_by_name: rec.updated_by_name,
+      updated_at: rec.updated_at,
+    };
+  });
+
+  const users = (state.users || []).map((u) => toPublicMockUserRecord(state, u));
+  return { roles, users };
+}
+
+export function updateMockRolePermissions(
+  actor: AdminSessionUser,
+  roleCode: Exclude<UserRole, "SUPER_ADMIN">,
+  permissions: string[]
+): RolePermissionTemplateRecord {
+  const state = loadState();
+  const now = new Date().toISOString();
+  const sanitized = sanitizePermissionList(permissions);
+  const previous = state.rolePermissions?.[roleCode]?.permissions ?? [];
+
+  state.rolePermissions![roleCode] = {
+    role_code: roleCode,
+    permissions: sanitized,
+    updated_by_name: actor.name_bn,
+    updated_at: now,
+  };
+
+  appendAudit(
+    state,
+    { type: actor.role, id: actor.id, name: actor.name_bn },
+    "ROLE_PERMISSIONS_UPDATED",
+    "role_permissions",
+    roleCode,
+    {
+      role_code: roleCode,
+      previous_permissions: previous,
+      new_permissions: sanitized,
+    }
+  );
+  saveState(state);
+
+  return {
+    role_code: roleCode,
+    label_bn: ROLE_META[roleCode].label_bn,
+    description_bn: ROLE_META[roleCode].description_bn,
+    permissions: sanitized,
+    updated_by_name: actor.name_bn,
+    updated_at: now,
+  };
+}
+
+export function createMockRbacUser(
+  actor: AdminSessionUser,
+  input: {
+    full_name_bn: string;
+    email?: string;
+    phone?: string;
+    password: string;
+    role_code: UserRole;
+    permission_mode: PermissionMode;
+    permissions: string[];
+    is_active: boolean;
+  }
+): AdminUserAccountRecord {
+  const state = loadState();
+  const cleanEmail = input.email ? input.email.trim().toLowerCase() : null;
+  const cleanPhone = input.phone ? normalizeBdPhone(input.phone) : null;
+
+  if (
+    cleanEmail &&
+    (state.users || []).some(
+      (u) => u.email && u.email.toLowerCase() === cleanEmail
+    )
+  ) {
+    throw new MockStoreError(
+      "DUPLICATE_EMAIL",
+      `"${cleanEmail}" ইমেইল দিয়ে ইতিমধ্যেই একটি অ্যাকাউন্ট আছে।`,
+      409
+    );
+  }
+  if (
+    cleanPhone &&
+    (state.users || []).some((u) => u.phone && u.phone === cleanPhone)
+  ) {
+    throw new MockStoreError(
+      "DUPLICATE_PHONE",
+      `"${cleanPhone}" মোবাইল নম্বর দিয়ে ইতিমধ্যেই একটি অ্যাকাউন্ট আছে।`,
+      409
+    );
+  }
+
+  const now = new Date().toISOString();
+  const mode: PermissionMode =
+    input.role_code === "SUPER_ADMIN" ? "ROLE_DEFAULT" : input.permission_mode;
+  const perms =
+    mode === "CUSTOM"
+      ? sanitizePermissionList(input.permissions)
+      : [...(state.rolePermissions?.[input.role_code]?.permissions || [])];
+
+  const user: MockUserRecord = {
+    id: crypto.randomUUID(),
+    auth_user_id: null,
+    email: cleanEmail,
+    phone: cleanPhone,
+    full_name_bn: input.full_name_bn.trim(),
+    password_hash: hashMockPassword(input.password),
+    role_code: input.role_code,
+    permission_mode: mode,
+    permissions: perms,
+    is_active: input.is_active,
+    must_change_password: false,
+    last_login_at: null,
+    created_at: now,
+    updated_at: now,
+  };
+
+  state.users = state.users || [];
+  state.users.push(user);
+
+  appendAudit(
+    state,
+    { type: actor.role, id: actor.id, name: actor.name_bn },
+    "RBAC_USER_CREATED",
+    "users",
+    user.id,
+    {
+      full_name_bn: user.full_name_bn,
+      email: user.email,
+      phone: user.phone,
+      role_code: user.role_code,
+      permission_mode: user.permission_mode,
+      permissions: user.permissions,
+    }
+  );
+  saveState(state);
+
+  return toPublicMockUserRecord(state, user);
+}
+
+export function updateMockRbacUser(
+  actor: AdminSessionUser,
+  userId: string,
+  input: {
+    full_name_bn?: string;
+    email?: string;
+    phone?: string;
+    role_code?: UserRole;
+    permission_mode?: PermissionMode;
+    permissions?: string[];
+    is_active?: boolean;
+    new_password?: string;
+  }
+): AdminUserAccountRecord {
+  const state = loadState();
+  const user = (state.users || []).find((u) => u.id === userId);
+  if (!user) {
+    throw new MockStoreError("USER_NOT_FOUND", "ইউজার পাওয়া যায়নি।", 404);
+  }
+
+  // Self-lockout protection: Super Admin cannot demote or deactivate themselves
+  if (user.id === actor.id) {
+    if (input.is_active === false) {
+      throw new MockStoreError(
+        "SELF_DEACTIVATION_FORBIDDEN",
+        "নিজের সুপার অ্যাডমিন অ্যাকাউন্ট নিষ্ক্রিয় করা যাবে না।",
+        400
+      );
+    }
+    if (input.role_code && input.role_code !== "SUPER_ADMIN") {
+      throw new MockStoreError(
+        "SELF_DEMOTION_FORBIDDEN",
+        "নিজের সুপার অ্যাডমিন রোল পরিবর্তন করা যাবে না।",
+        400
+      );
+    }
+  }
+
+  const prevSnapshot = {
+    role_code: user.role_code,
+    permission_mode: user.permission_mode,
+    permissions: [...user.permissions],
+    is_active: user.is_active,
+  };
+
+  if (input.email !== undefined) {
+    const cleanEmail = input.email ? input.email.trim().toLowerCase() : null;
+    if (
+      cleanEmail &&
+      (state.users || []).some(
+        (u) => u.id !== user.id && u.email && u.email.toLowerCase() === cleanEmail
+      )
+    ) {
+      throw new MockStoreError(
+        "DUPLICATE_EMAIL",
+        `"${cleanEmail}" ইমেইল ইতিমধ্যেই ব্যবহৃত হচ্ছে।`,
+        409
+      );
+    }
+    user.email = cleanEmail;
+  }
+
+  if (input.phone !== undefined) {
+    const cleanPhone = input.phone ? normalizeBdPhone(input.phone) : null;
+    if (
+      cleanPhone &&
+      (state.users || []).some(
+        (u) => u.id !== user.id && u.phone && u.phone === cleanPhone
+      )
+    ) {
+      throw new MockStoreError(
+        "DUPLICATE_PHONE",
+        `"${cleanPhone}" মোবাইল নম্বর ইতিমধ্যেই ব্যবহৃত হচ্ছে।`,
+        409
+      );
+    }
+    user.phone = cleanPhone;
+  }
+
+  if (!user.email && !user.phone) {
+    throw new MockStoreError(
+      "LOGIN_ID_REQUIRED",
+      "ইমেইল বা মোবাইল নম্বর — অন্তত একটি থাকতে হবে।",
+      400
+    );
+  }
+
+  if (input.full_name_bn !== undefined) {
+    user.full_name_bn = input.full_name_bn.trim();
+  }
+  if (input.role_code !== undefined) {
+    user.role_code = input.role_code;
+  }
+  if (input.permission_mode !== undefined) {
+    user.permission_mode =
+      user.role_code === "SUPER_ADMIN" ? "ROLE_DEFAULT" : input.permission_mode;
+  }
+  if (input.permissions !== undefined) {
+    user.permissions = sanitizePermissionList(input.permissions);
+  }
+  if (input.is_active !== undefined) {
+    user.is_active = input.is_active;
+  }
+  if (input.new_password && input.new_password.trim().length >= 6) {
+    user.password_hash = hashMockPassword(input.new_password);
+    user.must_change_password = false;
+  }
+
+  user.updated_at = new Date().toISOString();
+
+  appendAudit(
+    state,
+    { type: actor.role, id: actor.id, name: actor.name_bn },
+    "RBAC_USER_UPDATED",
+    "users",
+    user.id,
+    {
+      previous: prevSnapshot,
+      next: {
+        role_code: user.role_code,
+        permission_mode: user.permission_mode,
+        permissions: user.permissions,
+        is_active: user.is_active,
+        password_reset: Boolean(input.new_password),
+      },
+    }
+  );
+  saveState(state);
+
+  return toPublicMockUserRecord(state, user);
 }

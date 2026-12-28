@@ -27,10 +27,37 @@ export const buildingUpdateSchema = z.object({
   is_active: z.boolean().optional(),
 });
 
-export const adminLoginSchema = z.object({
-  email: z.string().trim().email("সঠিক ইমেইল লিখুন"),
-  password: z.string().min(4, "পাসওয়ার্ড দিন"),
-});
+export const adminLoginSchema = z
+  .object({
+    identifier: z.string().trim().optional(),
+    email: z.string().trim().optional(),
+    password: z.string().min(4, "পাসওয়ার্ড দিন"),
+  })
+  .superRefine((data, ctx) => {
+    const raw = (data.identifier || data.email || "").trim();
+    if (!raw) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["identifier"],
+        message: "সঠিক ইমেইল অথবা মোবাইল নম্বর লিখুন",
+      });
+      return;
+    }
+    const isEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(raw);
+    const normalizedPhone = normalizeBdPhone(raw);
+    const isPhone = isValidBdPhone(normalizedPhone);
+    if (!isEmail && !isPhone) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["identifier"],
+        message: "সঠিক ইমেইল অথবা ১১ ডিজিটের মোবাইল নম্বর (01XXXXXXXXX) লিখুন",
+      });
+    }
+  })
+  .transform((data) => ({
+    identifier: (data.identifier || data.email || "").trim(),
+    password: data.password,
+  }));
 
 export const assistedRegistrationSchema = z
   .object({
@@ -262,4 +289,114 @@ export const ticketBookCreateSchema = z
 export const voidPaperSerialSchema = z.object({
   serial_number: z.number().int().min(501).max(1000),
   reason: z.string().trim().min(3, "ভয়েড করার কারণ লিখুন").max(250),
+});
+
+export const rbacRoleCodeSchema = z.enum([
+  "SUPER_ADMIN",
+  "COMMITTEE",
+  "VOLUNTEER",
+  "HISHAB",
+  "TICKET_ASSISTANT",
+]);
+
+export const rbacPermissionModeSchema = z.enum(["ROLE_DEFAULT", "CUSTOM"]);
+
+export const rolePermissionsUpdateSchema = z.object({
+  role_code: z.enum(["COMMITTEE", "VOLUNTEER", "HISHAB", "TICKET_ASSISTANT"]),
+  permissions: z.array(z.string().trim().min(1)).max(50),
+});
+
+export const rbacCreateUserSchema = z
+  .object({
+    full_name_bn: z.string().trim().min(2, "পূর্ণ নাম লিখুন").max(100),
+    email: z
+      .string()
+      .trim()
+      .optional()
+      .transform((v) => (v ? v.toLowerCase() : "")),
+    phone: z
+      .string()
+      .trim()
+      .optional()
+      .transform((v) => (v ? normalizeBdPhone(v) : "")),
+    password: z
+      .string()
+      .min(6, "পাসওয়ার্ড কমপক্ষে ৬ অক্ষরের হতে হবে")
+      .max(100),
+    role_code: rbacRoleCodeSchema,
+    permission_mode: rbacPermissionModeSchema.optional().default("ROLE_DEFAULT"),
+    permissions: z.array(z.string().trim().min(1)).optional().default([]),
+    is_active: z.boolean().optional().default(true),
+  })
+  .superRefine((data, ctx) => {
+    if (!data.email && !data.phone) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["phone"],
+        message: "মোবাইল নম্বর অথবা ইমেইল — অন্তত একটি অবশ্যই দিন",
+      });
+    }
+    if (data.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(data.email)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["email"],
+        message: "সঠিক ইমেইল ঠিকানা লিখুন",
+      });
+    }
+    if (data.phone && !isValidBdPhone(data.phone)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["phone"],
+        message: "সঠিক ১১ ডিজিটের মোবাইল নম্বর দিন (01XXXXXXXXX)",
+      });
+    }
+  });
+
+export const rbacUpdateUserSchema = z
+  .object({
+    full_name_bn: z.string().trim().min(2, "পূর্ণ নাম লিখুন").max(100).optional(),
+    email: z
+      .string()
+      .trim()
+      .optional()
+      .transform((v) => (v === undefined ? undefined : v ? v.toLowerCase() : "")),
+    phone: z
+      .string()
+      .trim()
+      .optional()
+      .transform((v) => (v === undefined ? undefined : v ? normalizeBdPhone(v) : "")),
+    role_code: rbacRoleCodeSchema.optional(),
+    permission_mode: rbacPermissionModeSchema.optional(),
+    permissions: z.array(z.string().trim().min(1)).optional(),
+    is_active: z.boolean().optional(),
+    new_password: z
+      .string()
+      .min(6, "নতুন পাসওয়ার্ড কমপক্ষে ৬ অক্ষরের হতে হবে")
+      .max(100)
+      .optional()
+      .or(z.literal("")),
+  })
+  .superRefine((data, ctx) => {
+    if (data.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(data.email)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["email"],
+        message: "সঠিক ইমেইল ঠিকানা লিখুন",
+      });
+    }
+    if (data.phone && !isValidBdPhone(data.phone)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["phone"],
+        message: "সঠিক ১১ ডিজিটের মোবাইল নম্বর দিন (01XXXXXXXXX)",
+      });
+    }
+  });
+
+export const changeOwnPasswordSchema = z.object({
+  current_password: z.string().min(4, "বর্তমান পাসওয়ার্ড দিন"),
+  new_password: z
+    .string()
+    .min(6, "নতুন পাসওয়ার্ড কমপক্ষে ৬ অক্ষরের হতে হবে")
+    .max(100),
 });

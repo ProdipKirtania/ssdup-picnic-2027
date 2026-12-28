@@ -1,0 +1,259 @@
+import type { AdminPermission, UserRole } from "@/types/admin";
+
+export interface PermissionLeafNode {
+  code: AdminPermission;
+  label_bn: string;
+  description_bn: string;
+}
+
+export interface PermissionCategoryGroup {
+  key: string;
+  label_bn: string;
+  description_bn: string;
+  items: PermissionLeafNode[];
+}
+
+/**
+ * Hierarchical permission tree presented with parent/child checkboxes in
+ * Super Admin's Role & Permission Management UI and enforced on backend APIs.
+ */
+export const PERMISSION_TREE: PermissionCategoryGroup[] = [
+  {
+    key: "dashboard",
+    label_bn: "ড্যাশবোর্ড (Dashboard)",
+    description_bn: "ড্যাশবোর্ড প্রবেশাধিকার ও অনুমোদিত তথ্য প্রদর্শন",
+    items: [
+      {
+        code: "DASHBOARD",
+        label_bn: "ড্যাশবোর্ড পাতা দেখা (Dashboard Access)",
+        description_bn: "মূল পরিচালনা ড্যাশবোর্ড স্ক্রিনে প্রবেশ",
+      },
+      {
+        code: "DASHBOARD_OPS",
+        label_bn: "নিবন্ধন ও কার্যক্রম পরিসংখ্যান",
+        description_bn: "পরিবার, অংশগ্রহণকারী, বয়স, খাবার ও টি-শার্ট সংখ্যা",
+      },
+      {
+        code: "DASHBOARD_FINANCE",
+        label_bn: "ড্যাশবোর্ড আর্থিক সারসংক্ষেপ",
+        description_bn: "মোট আদায়, বকেয়া, হাতে নগদ ও উদ্বৃত্ত কার্ড",
+      },
+    ],
+  },
+  {
+    key: "finance",
+    label_bn: "অর্থ ও হিসাব (Accounts / Finance)",
+    description_bn: "ফিন্যান্স ড্যাশবোর্ড, পেমেন্ট যাচাই, ক্যাশ সংগ্রহ, খরচ ও অনুদান",
+    items: [
+      {
+        code: "FINANCE_DASHBOARD",
+        label_bn: "ফিন্যান্স ড্যাশবোর্ড ও হিসাব বিবরণী",
+        description_bn: "অর্থ ও হিসাব পাতায় প্রবেশ ও আর্থিক সামারি দেখা",
+      },
+      {
+        code: "PAYMENT_VERIFY",
+        label_bn: "পেমেন্ট যাচাই (Payment Verification)",
+        description_bn: "বিকাশ/নগদ/রকেট পেমেন্ট অ্যাপ্রুভ ও রিজেক্ট করা",
+      },
+      {
+        code: "PAYMENT_ENTRY",
+        label_bn: "নগদ সংগ্রহ ও পেমেন্ট এন্ট্রি (Cash Collection)",
+        description_bn: "নগদ/বুথ পেমেন্ট সংগ্রহ রেকর্ড করা ও ক্যাশ লেজার দেখা",
+      },
+      {
+        code: "CASH_HANDOVER",
+        label_bn: "ক্যাশ হ্যান্ডওভার (Cash Handover)",
+        description_bn: "কোষাধ্যক্ষের কাছে নগদ জমা দেওয়া ও অনুমোদন করা",
+      },
+      {
+        code: "FINANCE_EXPENSES",
+        label_bn: "খরচ ব্যবস্থাপনা (Expenses)",
+        description_bn: "ভেন্যু, খাবার, পরিবহন ও অন্যান্য খরচ যুক্ত/বাতিল",
+      },
+      {
+        code: "FINANCE_DONATIONS",
+        label_bn: "অনুদান ও স্পন্সরশিপ (Donations & Sponsorship)",
+        description_bn: "অনুদান ও স্পন্সরশিপ রেকর্ড ও পরিচালনা",
+      },
+      {
+        code: "REPORTS",
+        label_bn: "রিপোর্ট ও ফিন্যান্স রিপোর্ট (Finance Reports & Exports)",
+        description_bn: "রিপোর্ট কেন্দ্র, আর্থিক এক্সপোর্ট ও CSV ডাউনলোড",
+      },
+    ],
+  },
+  {
+    key: "registration",
+    label_bn: "টিকিট ও নিবন্ধন (Ticket Registration)",
+    description_bn: "পারিবারিক নিবন্ধন, সহায়তাকারী নিবন্ধন ও টিকিট অনুসন্ধান",
+    items: [
+      {
+        code: "REGISTRATION",
+        label_bn: "পারিবারিক ও অংশগ্রহণকারী নিবন্ধন ব্যবস্থাপনা",
+        description_bn: "নিবন্ধন তালিকা দেখা, স্ট্যাটাস ও অংশগ্রহণকারীর তথ্য পরিচালনা",
+      },
+      {
+        code: "ASSISTED_REGISTRATION",
+        label_bn: "বুথ / ওয়াক-ইন সহায়তাকারী নিবন্ধন (Assisted Registration)",
+        description_bn: "অংশগ্রহণকারীদের পক্ষে পরিবার ও ব্যক্তিগত টিকিট নিবন্ধন করা",
+      },
+      {
+        code: "TICKET_SEARCH",
+        label_bn: "টিকিট অনুসন্ধান ও QR যাচাই (Ticket Search)",
+        description_bn: "টিকিট/ট্র্যাকিং নম্বর খোঁজা ও QR বৈধতা যাচাই",
+      },
+      {
+        code: "TICKET_PRINT",
+        label_bn: "টিকিট ও A4 QR প্রিন্ট ইঞ্জিন",
+        description_bn: "A4 QR স্টিকার শিট, বাল্ক প্রিন্ট ও রিপ্রিন্ট",
+      },
+      {
+        code: "PAPER_BOOK",
+        label_bn: "পেপার বুক ডিজিটাইজেশন",
+        description_bn: "অফলাইন বই বিতরণ ও সিরিয়াল ডিজিটাইজেশন",
+      },
+    ],
+  },
+  {
+    key: "operations",
+    label_bn: "মাঠ ও ইভেন্ট পরিচালনা (Event Operations)",
+    description_bn: "গেট চেক-ইন, বাস পরিবহন ও র‍্যাফল ড্র",
+    items: [
+      {
+        code: "CHECKIN",
+        label_bn: "চেক-ইন ও ফুড কুপন (Check-in)",
+        description_bn: "অফলাইন/অনলাইন গেট উপস্থিতি, QR স্ক্যান ও খাবার কুপন বিতরণ",
+      },
+      {
+        code: "TRANSPORT",
+        label_bn: "বাস ও পরিবহন ব্যবস্থাপনা (Transport Management)",
+        description_bn: "বাস তৈরি, আসন বণ্টন ও যাত্রী ম্যানিফেস্ট",
+      },
+      {
+        code: "RAFFLE",
+        label_bn: "র‍্যাফল ড্র ও পুরস্কার (Raffle Draw)",
+        description_bn: "পুল লকিং ও লটারি বিজয়ী নির্বাচন",
+      },
+    ],
+  },
+  {
+    key: "system",
+    label_bn: "কমিটি, কন্টেন্ট ও সিস্টেম সেটিংস (System Settings)",
+    description_bn: "কমিটি, খাবার/খেলাধুলা, ল্যান্ডিং ছবি ও অডিট লগ",
+    items: [
+      {
+        code: "COMMITTEE_MANAGE",
+        label_bn: "কমিটি পরিচালনা",
+        description_bn: "কমিটি স্তর, সদস্য, ছবি ও বিভাগীয় দায়িত্ব পরিচালনা",
+      },
+      {
+        code: "FOOD_ACTIVITIES_MANAGE",
+        label_bn: "খাবার ও কার্যক্রম পরিচালনা",
+        description_bn: "খাবারের মেনু, খেলাধুলা, বিশেষ আয়োজন ও সময়সূচি সম্পাদনা",
+      },
+      {
+        code: "COMMUNICATION",
+        label_bn: "যোগাযোগ ও নোটিশ",
+        description_bn: "ইভেন্ট নোটিশ ও ঘোষণা প্রকাশ",
+      },
+      {
+        code: "AUDIT_LOGS",
+        label_bn: "অডিট লগ (Audit Logs)",
+        description_bn: "সিস্টেমের সব পরিবর্তন ও অনুমোদনের ইতিহাস দেখা",
+      },
+      {
+        code: "SYSTEM_SETTINGS",
+        label_bn: "সিস্টেম সেটিংস ও ল্যান্ডিং ছবি",
+        description_bn: "বিল্ডিং সেটআপ, হিরো কভার/গ্যালারি ও রিজার্ভেশন সময়",
+      },
+    ],
+  },
+];
+
+export const ALL_PERMISSIONS: AdminPermission[] = PERMISSION_TREE.flatMap((g) =>
+  g.items.map((item) => item.code)
+);
+
+export const ROLE_META: Record<
+  UserRole,
+  { label_bn: string; description_bn: string }
+> = {
+  SUPER_ADMIN: {
+    label_bn: "সুপার অ্যাডমিন",
+    description_bn: "সকল মডিউল, রোল-পারমিশন ও সিস্টেমের পূর্ণ ও অপরিবর্তনীয় নিয়ন্ত্রণ",
+  },
+  COMMITTEE: {
+    label_bn: "কমিটি সদস্য",
+    description_bn: "আয়োজক কমিটির নির্ধারিত সার্বিক ব্যবস্থাপনা রোল",
+  },
+  HISHAB: {
+    label_bn: "হিসাব (Hishab)",
+    description_bn: "অর্থ, পেমেন্ট যাচাই, ক্যাশ সংগ্রহ, হ্যান্ডওভার, খরচ ও অনুদান পরিচালনা",
+  },
+  TICKET_ASSISTANT: {
+    label_bn: "টিকিট অ্যাসিস্ট্যান্ট",
+    description_bn: "পারিবারিক/ব্যক্তিগত নিবন্ধন, সহায়তাকারী নিবন্ধন ও টিকিট অনুসন্ধান",
+  },
+  VOLUNTEER: {
+    label_bn: "স্বেচ্ছাসেবক",
+    description_bn: "ইভেন্ট-ডে গেট চেক-ইন ও খাবার কুপন বিতরণ (আর্থিক তথ্য ব্যতীত)",
+  },
+};
+
+export const CONFIGURABLE_ROLES: Exclude<UserRole, "SUPER_ADMIN">[] = [
+  "HISHAB",
+  "TICKET_ASSISTANT",
+  "COMMITTEE",
+  "VOLUNTEER",
+];
+
+export const DEFAULT_ROLE_PERMISSIONS: Record<UserRole, AdminPermission[]> = {
+  SUPER_ADMIN: [...ALL_PERMISSIONS],
+  COMMITTEE: [
+    "DASHBOARD",
+    "DASHBOARD_OPS",
+    "DASHBOARD_FINANCE",
+    "FINANCE_DASHBOARD",
+    "PAYMENT_VERIFY",
+    "PAYMENT_ENTRY",
+    "CASH_HANDOVER",
+    "FINANCE_EXPENSES",
+    "FINANCE_DONATIONS",
+    "REPORTS",
+    "REGISTRATION",
+    "ASSISTED_REGISTRATION",
+    "TICKET_SEARCH",
+    "TICKET_PRINT",
+    "PAPER_BOOK",
+    "CHECKIN",
+    "TRANSPORT",
+    "RAFFLE",
+    "COMMITTEE_MANAGE",
+    "FOOD_ACTIVITIES_MANAGE",
+    "COMMUNICATION",
+    "AUDIT_LOGS",
+  ],
+  HISHAB: [
+    "DASHBOARD",
+    "DASHBOARD_FINANCE",
+    "FINANCE_DASHBOARD",
+    "PAYMENT_VERIFY",
+    "PAYMENT_ENTRY",
+    "CASH_HANDOVER",
+    "FINANCE_EXPENSES",
+    "FINANCE_DONATIONS",
+  ],
+  TICKET_ASSISTANT: [
+    "DASHBOARD",
+    "DASHBOARD_OPS",
+    "REGISTRATION",
+    "ASSISTED_REGISTRATION",
+    "TICKET_SEARCH",
+  ],
+  VOLUNTEER: ["DASHBOARD", "DASHBOARD_OPS", "CHECKIN"],
+};
+
+export function sanitizePermissionList(list: string[]): AdminPermission[] {
+  const validSet = new Set<string>(ALL_PERMISSIONS);
+  return Array.from(new Set(list.filter((item) => validSet.has(item)))) as AdminPermission[];
+}

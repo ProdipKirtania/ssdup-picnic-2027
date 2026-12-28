@@ -20,7 +20,10 @@ export default async function AssistedRegistrationPage({
   }
 
   const logoSrc = getOrganizerLogoSrc();
-  if (!hasPermission(user, "REGISTRATION")) {
+  if (
+    !hasPermission(user, "ASSISTED_REGISTRATION") &&
+    !hasPermission(user, "REGISTRATION")
+  ) {
     return (
       <AdminShell logoSrc={logoSrc} user={user} activeTab="assisted">
         <AdminAccessDenied />
@@ -54,6 +57,7 @@ export default async function AssistedRegistrationPage({
           feeTiers={summary.fee_structures}
           buildings={buildings}
           canPaperBook={hasPermission(user, "PAPER_BOOK")}
+          canEnterPayment={hasPermission(user, "PAYMENT_ENTRY")}
           initialChannel={initialChannel}
         />
       </div>

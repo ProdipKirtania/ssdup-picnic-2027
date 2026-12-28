@@ -11,7 +11,7 @@ export async function POST(
   context: { params: Promise<{ id: string }> }
 ) {
   const { user, errorResponse } = await requireAdminApiAccess({
-    requireSuperAdmin: true,
+    anyPermission: ["CASH_HANDOVER"],
   });
   if (errorResponse) return errorResponse;
 

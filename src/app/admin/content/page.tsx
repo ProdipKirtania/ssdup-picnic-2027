@@ -2,7 +2,7 @@ import { redirect } from "next/navigation";
 import { AdminAccessDenied, AdminShell } from "@/components/admin/AdminShell";
 import { LandingContentManager } from "@/components/admin/LandingContentManager";
 import { getOrganizerLogoSrc } from "@/lib/assets";
-import { isSuperAdmin } from "@/lib/auth/rbac";
+import { hasPermission } from "@/lib/auth/rbac";
 import { getAdminSession } from "@/lib/auth/session";
 
 export const dynamic = "force-dynamic";
@@ -14,7 +14,7 @@ export default async function AdminContentPage() {
   }
 
   const logoSrc = getOrganizerLogoSrc();
-  if (!isSuperAdmin(user)) {
+  if (!hasPermission(user, "SYSTEM_SETTINGS")) {
     return (
       <AdminShell logoSrc={logoSrc} user={user} activeTab="content">
         <AdminAccessDenied message="শুধুমাত্র সুপার অ্যাডমিন ল্যান্ডিং পেজের হিরো কভার ও গ্যালারি ছবি পরিবর্তন করতে পারবেন।" />

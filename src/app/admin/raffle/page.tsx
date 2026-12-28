@@ -14,11 +14,7 @@ export default async function AdminRafflePage() {
   }
 
   const logoSrc = getOrganizerLogoSrc();
-  const allowed =
-    isSuperAdmin(user) ||
-    hasPermission(user, "REGISTRATION") ||
-    hasPermission(user, "REPORTS") ||
-    hasPermission(user, "COMMUNICATION");
+  const allowed = isSuperAdmin(user) || hasPermission(user, "RAFFLE");
 
   if (!allowed) {
     return (

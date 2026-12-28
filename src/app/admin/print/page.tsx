@@ -31,8 +31,8 @@ export default async function AdminPrintPage({
   const logoSrc = getOrganizerLogoSrc();
   const allowed =
     hasPermission(user, "TICKET_PRINT") ||
-    hasPermission(user, "PAPER_BOOK") ||
-    hasPermission(user, "REGISTRATION");
+    hasPermission(user, "TICKET_SEARCH") ||
+    hasPermission(user, "PAPER_BOOK");
 
   if (!allowed) {
     return (

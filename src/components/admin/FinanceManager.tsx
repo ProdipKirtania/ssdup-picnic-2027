@@ -31,8 +31,12 @@ import type {
 import type { PaymentMethod } from "@/types/picnic";
 
 interface FinanceManagerProps {
+  canFinanceDashboard: boolean;
   canVerifyPayment: boolean;
   canEnterPayment: boolean;
+  canCashHandover: boolean;
+  canExpenses: boolean;
+  canDonations: boolean;
   isSuperAdmin: boolean;
 }
 
@@ -49,11 +53,22 @@ const EXPENSE_CAT_LABELS: Record<ExpenseCategory, string> = {
 };
 
 export function FinanceManager({
+  canFinanceDashboard,
   canVerifyPayment,
   canEnterPayment,
+  canCashHandover,
+  canExpenses,
+  canDonations,
   isSuperAdmin,
 }: FinanceManagerProps) {
-  const [tab, setTab] = useState<FinanceTab>("verify");
+  const availableTabs: FinanceTab[] = [
+    ...(canVerifyPayment || canEnterPayment ? (["verify"] as const) : []),
+    ...(canCashHandover || canEnterPayment ? (["cash"] as const) : []),
+    ...(canDonations ? (["donations"] as const) : []),
+    ...(canExpenses ? (["expenses"] as const) : []),
+    ...(canFinanceDashboard ? (["summary"] as const) : []),
+  ];
+  const [tab, setTab] = useState<FinanceTab>(availableTabs[0] || "verify");
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -96,34 +111,36 @@ export function FinanceManager({
     setLoading(true);
     setError(null);
     try {
+      const canPayments = canVerifyPayment || canEnterPayment;
+      const canCash = canCashHandover || canEnterPayment;
+      const canDon = canDonations;
+      const canExp = canExpenses;
+
       const [dashRes, payRes, cashRes, donRes, expRes] = await Promise.all([
-        fetch("/api/v1/admin/dashboard"),
-        fetch("/api/v1/admin/payments"),
-        fetch("/api/v1/admin/cash-ledger"),
-        fetch("/api/v1/admin/donations"),
-        fetch("/api/v1/admin/expenses"),
+        canFinanceDashboard ? fetch("/api/v1/admin/dashboard") : Promise.resolve(null),
+        canPayments ? fetch("/api/v1/admin/payments") : Promise.resolve(null),
+        canCash ? fetch("/api/v1/admin/cash-ledger") : Promise.resolve(null),
+        canDon ? fetch("/api/v1/admin/donations") : Promise.resolve(null),
+        canExp ? fetch("/api/v1/admin/expenses") : Promise.resolve(null),
       ]);
 
-      if (
-        !dashRes.ok ||
-        !payRes.ok ||
-        !cashRes.ok ||
-        !donRes.ok ||
-        !expRes.ok
-      ) {
+      const responses = [dashRes, payRes, cashRes, donRes, expRes].filter(Boolean);
+      if (responses.some((r) => r && !r.ok)) {
         setError("আর্থিক তথ্য লোড করতে সমস্যা হয়েছে।");
         return;
       }
 
       const [dashJson, payJson, cashJson, donJson, expJson] = await Promise.all([
-        dashRes.json(),
-        payRes.json(),
-        cashRes.json(),
-        donRes.json(),
-        expRes.json(),
+        dashRes ? dashRes.json() : Promise.resolve(null),
+        payRes ? payRes.json() : Promise.resolve({ payments: [] }),
+        cashRes
+          ? cashRes.json()
+          : Promise.resolve({ entries: [], collectorBalances: [], handovers: [] }),
+        donRes ? donRes.json() : Promise.resolve({ donations: [] }),
+        expRes ? expRes.json() : Promise.resolve({ expenses: [] }),
       ]);
 
-      setDashboard(dashJson);
+      if (dashJson) setDashboard(dashJson);
       setPayments(payJson.payments || []);
       setCashEntries(cashJson.entries || []);
       setCollectorBalances(cashJson.collectorBalances || []);
@@ -135,7 +152,14 @@ export function FinanceManager({
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [
+    canFinanceDashboard,
+    canVerifyPayment,
+    canEnterPayment,
+    canCashHandover,
+    canDonations,
+    canExpenses,
+  ]);
 
   useEffect(() => {
     loadAll();
@@ -396,17 +420,36 @@ export function FinanceManager({
               key: "verify" as const,
               label: `যাচাই (${toBengaliDigits(pendingPayments.length)})`,
               icon: ShieldCheck,
+              visible: canVerifyPayment || canEnterPayment,
             },
-            { key: "cash" as const, label: "ক্যাশ ও হ্যান্ডওভার", icon: Coins },
+            {
+              key: "cash" as const,
+              label: "ক্যাশ ও হ্যান্ডওভার",
+              icon: Coins,
+              visible: canCashHandover || canEnterPayment,
+            },
             {
               key: "donations" as const,
               label: "অনুদান ও স্পন্সর",
               icon: HeartHandshake,
+              visible: canDonations,
             },
-            { key: "expenses" as const, label: "খরচ", icon: Receipt },
-            { key: "summary" as const, label: "আয়-ব্যয় রিপোর্ট", icon: FileText },
+            {
+              key: "expenses" as const,
+              label: "খরচ",
+              icon: Receipt,
+              visible: canExpenses,
+            },
+            {
+              key: "summary" as const,
+              label: "আয়-ব্যয় রিপোর্ট",
+              icon: FileText,
+              visible: canFinanceDashboard,
+            },
           ] as const
-        ).map((item) => {
+        )
+          .filter((item) => item.visible)
+          .map((item) => {
           const Icon = item.icon;
           const active = tab === item.key;
           return (
@@ -598,7 +641,7 @@ export function FinanceManager({
           </div>
 
           {/* Submit Handover */}
-          {canEnterPayment && (
+          {(canCashHandover || canEnterPayment) && (
             <form
               onSubmit={handleCreateHandover}
               className="space-y-3 rounded-2xl border border-amber-200 bg-white p-4 shadow-sm"
@@ -677,7 +720,7 @@ export function FinanceManager({
                       >
                         {h.status}
                       </span>
-                      {isSuperAdmin && h.status === "PENDING" && (
+                      {(isSuperAdmin || canCashHandover) && h.status === "PENDING" && (
                         <>
                           <button
                             type="button"
@@ -740,7 +783,7 @@ export function FinanceManager({
       {/* TAB 3: DONATIONS & SPONSORSHIPS */}
       {tab === "donations" && (
         <div className="space-y-4">
-          {canEnterPayment && (
+          {canDonations && (
             <form
               onSubmit={handleAddDonation}
               className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm"
@@ -865,7 +908,7 @@ export function FinanceManager({
       {/* TAB 4: EXPENSES */}
       {tab === "expenses" && (
         <div className="space-y-4">
-          {canEnterPayment && (
+          {canExpenses && (
             <form
               onSubmit={handleAddExpense}
               className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm"

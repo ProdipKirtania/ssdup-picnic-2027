@@ -8,7 +8,9 @@ import {
 export const dynamic = "force-dynamic";
 
 export async function GET() {
-  const { user, errorResponse } = await requireAdminApiAccess();
+  const { user, errorResponse } = await requireAdminApiAccess({
+    anyPermission: ["DASHBOARD", "FINANCE_DASHBOARD"],
+  });
   if (errorResponse) return errorResponse;
 
   try {

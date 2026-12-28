@@ -11,12 +11,14 @@ import {
   ExternalLink,
   History,
   Image as ImageIcon,
+  KeyRound,
   LayoutDashboard,
   LogOut,
   Menu,
   Printer,
   ScanLine,
   ShieldAlert,
+  ShieldCheck,
   Trophy,
   UserPlus,
   Users,
@@ -27,6 +29,7 @@ import {
 import { OrganizerLogo } from "@/components/OrganizerLogo";
 import {
   getRoleLabelBn,
+  hasAnyPermission,
   hasFinancialAccess,
   hasPermission,
   isSuperAdmin,
@@ -50,7 +53,8 @@ interface AdminShellProps {
     | "committee"
     | "food-activities"
     | "content"
-    | "audit";
+    | "audit"
+    | "roles";
   children: React.ReactNode;
 }
 
@@ -81,18 +85,26 @@ export function AdminShell({
   const router = useRouter();
   const [loggingOut, setLoggingOut] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [pwModalOpen, setPwModalOpen] = useState(false);
+  const [curPw, setCurPw] = useState("");
+  const [newPw, setNewPw] = useState("");
+  const [pwBusy, setPwBusy] = useState(false);
+  const [pwMsg, setPwMsg] = useState<{ kind: "ok" | "err"; text: string } | null>(
+    null
+  );
 
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
       if (e.key === "Escape") {
         setMobileMenuOpen(false);
+        setPwModalOpen(false);
       }
     }
-    if (mobileMenuOpen) {
+    if (mobileMenuOpen || pwModalOpen) {
       window.addEventListener("keydown", onKeyDown);
       return () => window.removeEventListener("keydown", onKeyDown);
     }
-  }, [mobileMenuOpen]);
+  }, [mobileMenuOpen, pwModalOpen]);
 
   const allNavItems: NavItem[] = [
     {
@@ -101,7 +113,7 @@ export function AdminShell({
       label: "ড্যাশবোর্ড",
       icon: LayoutDashboard,
       group: "core",
-      visible: true,
+      visible: isSuperAdmin(user) || hasPermission(user, "DASHBOARD"),
     },
     {
       key: "registrations",
@@ -111,8 +123,12 @@ export function AdminShell({
       group: "core",
       visible:
         isSuperAdmin(user) ||
-        hasPermission(user, "REGISTRATION") ||
-        hasPermission(user, "REPORTS"),
+        hasAnyPermission(user, [
+          "REGISTRATION",
+          "ASSISTED_REGISTRATION",
+          "TICKET_SEARCH",
+          "REPORTS",
+        ]),
     },
     {
       key: "assisted",
@@ -120,7 +136,10 @@ export function AdminShell({
       label: "বুথ / ওয়াক-ইন",
       icon: UserPlus,
       group: "core",
-      visible: hasPermission(user, "REGISTRATION"),
+      visible: hasAnyPermission(user, [
+        "ASSISTED_REGISTRATION",
+        "REGISTRATION",
+      ]),
     },
     {
       key: "paper-book",
@@ -128,9 +147,7 @@ export function AdminShell({
       label: "পেপার বুক",
       icon: BookOpen,
       group: "core",
-      visible:
-        hasPermission(user, "PAPER_BOOK") ||
-        hasPermission(user, "REGISTRATION"),
+      visible: hasPermission(user, "PAPER_BOOK"),
     },
     {
       key: "print",
@@ -138,10 +155,11 @@ export function AdminShell({
       label: "টিকিট ও A4 প্রিন্ট",
       icon: Printer,
       group: "operations",
-      visible:
-        hasPermission(user, "TICKET_PRINT") ||
-        hasPermission(user, "PAPER_BOOK") ||
-        hasPermission(user, "REGISTRATION"),
+      visible: hasAnyPermission(user, [
+        "TICKET_PRINT",
+        "TICKET_SEARCH",
+        "PAPER_BOOK",
+      ]),
     },
     {
       key: "checkin",
@@ -149,7 +167,7 @@ export function AdminShell({
       label: "চেক-ইন ও ফুড",
       icon: ScanLine,
       group: "operations",
-      visible: true,
+      visible: hasPermission(user, "CHECKIN"),
     },
     {
       key: "transport",
@@ -157,8 +175,7 @@ export function AdminShell({
       label: "বাস ও পরিবহন",
       icon: Bus,
       group: "operations",
-      visible:
-        hasPermission(user, "TRANSPORT") || hasPermission(user, "REGISTRATION"),
+      visible: hasPermission(user, "TRANSPORT"),
     },
     {
       key: "raffle",
@@ -166,11 +183,7 @@ export function AdminShell({
       label: "র‍্যাফল ড্র",
       icon: Trophy,
       group: "operations",
-      visible:
-        isSuperAdmin(user) ||
-        hasPermission(user, "REGISTRATION") ||
-        hasPermission(user, "REPORTS") ||
-        hasPermission(user, "COMMUNICATION"),
+      visible: hasPermission(user, "RAFFLE"),
     },
     {
       key: "finance",
@@ -186,11 +199,7 @@ export function AdminShell({
       label: "রিপোর্ট ও এক্সপোর্ট",
       icon: BarChart3,
       group: "finance",
-      visible:
-        isSuperAdmin(user) ||
-        hasPermission(user, "REPORTS") ||
-        hasPermission(user, "REGISTRATION") ||
-        hasFinancialAccess(user),
+      visible: hasPermission(user, "REPORTS"),
     },
     {
       key: "audit",
@@ -198,7 +207,7 @@ export function AdminShell({
       label: "অডিট লগ",
       icon: History,
       group: "finance",
-      visible: hasFinancialAccess(user) && hasPermission(user, "REPORTS"),
+      visible: hasPermission(user, "AUDIT_LOGS"),
     },
     {
       key: "committee",
@@ -206,9 +215,11 @@ export function AdminShell({
       label: "কমিটি পরিচালনা",
       icon: Users,
       group: "cms",
-      visible:
-        hasPermission(user, "REGISTRATION") ||
-        hasPermission(user, "COMMUNICATION"),
+      visible: hasAnyPermission(user, [
+        "COMMITTEE_MANAGE",
+        "COMMUNICATION",
+        "SYSTEM_SETTINGS",
+      ]),
     },
     {
       key: "food-activities",
@@ -216,15 +227,25 @@ export function AdminShell({
       label: "খাবার ও কার্যক্রম",
       icon: UtensilsCrossed,
       group: "cms",
-      visible:
-        hasPermission(user, "REGISTRATION") ||
-        hasPermission(user, "COMMUNICATION"),
+      visible: hasAnyPermission(user, [
+        "FOOD_ACTIVITIES_MANAGE",
+        "COMMUNICATION",
+        "SYSTEM_SETTINGS",
+      ]),
     },
     {
       key: "content",
       href: "/admin/content",
       label: "ল্যান্ডিং ছবি",
       icon: ImageIcon,
+      group: "cms",
+      visible: hasPermission(user, "SYSTEM_SETTINGS"),
+    },
+    {
+      key: "roles",
+      href: "/admin/roles",
+      label: "রোল ও পারমিশন",
+      icon: ShieldCheck,
       group: "cms",
       visible: isSuperAdmin(user),
     },
@@ -252,6 +273,40 @@ export function AdminShell({
       router.refresh();
     } finally {
       setLoggingOut(false);
+    }
+  }
+
+  async function handleChangePasswordSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    setPwMsg(null);
+    setPwBusy(true);
+    try {
+      const res = await fetch("/api/v1/admin/auth/change-password", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          current_password: curPw,
+          new_password: newPw,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        setPwMsg({
+          kind: "err",
+          text: json?.message_bn || "পাসওয়ার্ড পরিবর্তন করা যায়নি।",
+        });
+        return;
+      }
+      setPwMsg({
+        kind: "ok",
+        text: json?.message_bn || "পাসওয়ার্ড সফলভাবে পরিবর্তন হয়েছে।",
+      });
+      setCurPw("");
+      setNewPw("");
+    } catch {
+      setPwMsg({ kind: "err", text: "নেটওয়ার্ক ত্রুটি হয়েছে।" });
+    } finally {
+      setPwBusy(false);
     }
   }
 
@@ -328,7 +383,19 @@ export function AdminShell({
             </Link>
           </div>
 
-          <div className="flex shrink-0 items-center gap-2">
+          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setPwMsg(null);
+                setPwModalOpen(true);
+              }}
+              aria-label="পাসওয়ার্ড পরিবর্তন"
+              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-blue-400/40 px-2.5 text-xs font-semibold text-white hover:bg-white/10 sm:px-3"
+            >
+              <KeyRound className="h-3.5 w-3.5 text-amber-300" />
+              <span className="hidden md:inline">পাসওয়ার্ড</span>
+            </button>
             <Link
               href="/"
               className="hidden min-h-[44px] items-center gap-1.5 rounded-xl border border-blue-400/40 px-3 text-xs font-semibold text-white hover:bg-white/10 sm:inline-flex"
@@ -413,6 +480,89 @@ export function AdminShell({
               </Link>
             </div>
           </aside>
+        </div>
+      )}
+
+      {/* Change Own Password Modal */}
+      {pwModalOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="পাসওয়ার্ড পরিবর্তন"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 print:hidden"
+          onClick={() => setPwModalOpen(false)}
+        >
+          <div
+            className="w-full max-w-md rounded-2xl bg-white p-5 shadow-xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-slate-200 pb-3">
+              <h2 className="text-base font-bold text-[#1E3A8A]">
+                নিজের পাসওয়ার্ড পরিবর্তন করুন
+              </h2>
+              <button
+                type="button"
+                onClick={() => setPwModalOpen(false)}
+                className="flex h-10 w-10 items-center justify-center rounded-xl text-slate-600 hover:bg-slate-100"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <form onSubmit={handleChangePasswordSubmit} className="mt-4 space-y-3">
+              <div>
+                <label className="mb-1 block text-xs font-bold text-slate-700">
+                  বর্তমান পাসওয়ার্ড *
+                </label>
+                <input
+                  type="password"
+                  required
+                  value={curPw}
+                  onChange={(e) => setCurPw(e.target.value)}
+                  className="min-h-[44px] w-full rounded-xl border border-slate-300 px-3 text-base"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-bold text-slate-700">
+                  নতুন পাসওয়ার্ড * (কমপক্ষে ৬ অক্ষর)
+                </label>
+                <input
+                  type="password"
+                  required
+                  minLength={6}
+                  value={newPw}
+                  onChange={(e) => setNewPw(e.target.value)}
+                  className="min-h-[44px] w-full rounded-xl border border-slate-300 px-3 text-base"
+                />
+              </div>
+              {pwMsg && (
+                <p
+                  className={`rounded-xl px-3 py-2 text-xs font-semibold ${
+                    pwMsg.kind === "ok"
+                      ? "bg-emerald-50 text-emerald-800"
+                      : "bg-red-50 text-red-800"
+                  }`}
+                >
+                  {pwMsg.text}
+                </p>
+              )}
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setPwModalOpen(false)}
+                  className="min-h-[44px] rounded-xl border border-slate-300 px-4 text-xs font-bold text-slate-700"
+                >
+                  বন্ধ করুন
+                </button>
+                <button
+                  type="submit"
+                  disabled={pwBusy}
+                  className="min-h-[44px] rounded-xl bg-[#1E3A8A] px-4 text-xs font-bold text-white disabled:opacity-60"
+                >
+                  {pwBusy ? "সংরক্ষণ হচ্ছে..." : "পাসওয়ার্ড আপডেট করুন"}
+                </button>
+              </div>
+            </form>
+          </div>
         </div>
       )}
 

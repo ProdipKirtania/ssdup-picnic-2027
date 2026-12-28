@@ -8,8 +8,7 @@ import { cashHandoverCreateSchema } from "@/lib/validation-admin";
 
 export async function POST(req: NextRequest) {
   const { user, errorResponse } = await requireAdminApiAccess({
-    anyPermission: ["PAYMENT_ENTRY"],
-    requireFinance: true,
+    anyPermission: ["CASH_HANDOVER", "PAYMENT_ENTRY"],
   });
   if (errorResponse) return errorResponse;
 

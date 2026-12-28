@@ -11,7 +11,7 @@ export const dynamic = "force-dynamic";
 
 export async function GET() {
   const { errorResponse } = await requireAdminApiAccess({
-    requireFinance: true,
+    anyPermission: ["FINANCE_EXPENSES"],
   });
   if (errorResponse) return errorResponse;
 
@@ -20,8 +20,7 @@ export async function GET() {
 
 export async function POST(req: NextRequest) {
   const { user, errorResponse } = await requireAdminApiAccess({
-    anyPermission: ["PAYMENT_ENTRY"],
-    requireFinance: true,
+    anyPermission: ["FINANCE_EXPENSES"],
   });
   if (errorResponse) return errorResponse;
 

@@ -14,8 +14,7 @@ export default async function PaperBookPage() {
   }
 
   const logoSrc = getOrganizerLogoSrc();
-  const allowed =
-    hasPermission(user, "PAPER_BOOK") || hasPermission(user, "REGISTRATION");
+  const allowed = hasPermission(user, "PAPER_BOOK");
 
   if (!allowed) {
     return (

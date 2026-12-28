@@ -51,7 +51,7 @@ const patchSchema = z.discriminatedUnion("action", [
 
 export async function GET() {
   const { errorResponse } = await requireAdminApiAccess({
-    requireSuperAdmin: true,
+    anyPermission: ["SYSTEM_SETTINGS"],
   });
   if (errorResponse) return errorResponse;
 
@@ -60,7 +60,7 @@ export async function GET() {
 
 export async function PATCH(req: NextRequest) {
   const { user, errorResponse } = await requireAdminApiAccess({
-    requireSuperAdmin: true,
+    anyPermission: ["SYSTEM_SETTINGS"],
   });
   if (errorResponse) return errorResponse;
 

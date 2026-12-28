@@ -1,5 +1,9 @@
 import { NextResponse } from "next/server";
-import { hasFinancialAccess } from "@/lib/auth/rbac";
+import {
+  canViewDashboardFinance,
+  canViewDashboardOps,
+  hasFinancialAccess,
+} from "@/lib/auth/rbac";
 import {
   addMockGalleryItem,
   createMockCashHandover,
@@ -106,10 +110,11 @@ export function handleAdminApiError(err: unknown): NextResponse {
 }
 
 export async function getAdminDashboardSummary(user: AdminSessionUser) {
-  const canFinance = hasFinancialAccess(user);
+  const canFinance = canViewDashboardFinance(user);
+  const canOps = canViewDashboardOps(user);
   const supabase = getSupabaseServerClient();
-  if (!supabase) return getMockAdminDashboard(canFinance);
-  return sbGetAdminDashboard(supabase, canFinance);
+  if (!supabase) return getMockAdminDashboard(canFinance, canOps);
+  return sbGetAdminDashboard(supabase, canFinance, canOps);
 }
 
 export async function listAdminRegistrations(

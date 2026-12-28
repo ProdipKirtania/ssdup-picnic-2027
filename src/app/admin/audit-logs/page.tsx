@@ -2,7 +2,7 @@ import { redirect } from "next/navigation";
 import { History } from "lucide-react";
 import { AdminAccessDenied, AdminShell } from "@/components/admin/AdminShell";
 import { getOrganizerLogoSrc } from "@/lib/assets";
-import { hasFinancialAccess, hasPermission } from "@/lib/auth/rbac";
+import { hasPermission } from "@/lib/auth/rbac";
 import { getAdminSession } from "@/lib/auth/session";
 import { listAuditLogs } from "@/lib/services/admin-service";
 
@@ -15,10 +15,10 @@ export default async function AdminAuditLogsPage() {
   }
 
   const logoSrc = getOrganizerLogoSrc();
-  if (!hasFinancialAccess(user) || !hasPermission(user, "REPORTS")) {
+  if (!hasPermission(user, "AUDIT_LOGS")) {
     return (
       <AdminShell logoSrc={logoSrc} user={user} activeTab="audit">
-        <AdminAccessDenied />
+        <AdminAccessDenied message="অডিট লগ দেখার অনুমতি আপনার অ্যাকাউন্টে নেই।" />
       </AdminShell>
     );
   }

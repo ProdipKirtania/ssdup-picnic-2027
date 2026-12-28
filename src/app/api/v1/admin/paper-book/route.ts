@@ -16,7 +16,7 @@ export const dynamic = "force-dynamic";
 
 export async function GET() {
   const { errorResponse } = await requireAdminApiAccess({
-    anyPermission: ["PAPER_BOOK", "REGISTRATION"],
+    anyPermission: ["PAPER_BOOK"],
   });
   if (errorResponse) return errorResponse;
 

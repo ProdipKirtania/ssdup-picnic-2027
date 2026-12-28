@@ -8,7 +8,9 @@ import {
 import { checkinSyncBatchSchema } from "@/lib/validation-phase4";
 
 export async function POST(req: NextRequest) {
-  const { user, errorResponse } = await requireAdminApiAccess();
+  const { user, errorResponse } = await requireAdminApiAccess({
+    anyPermission: ["CHECKIN"],
+  });
   if (errorResponse) return errorResponse;
 
   try {

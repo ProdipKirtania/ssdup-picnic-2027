@@ -39,8 +39,15 @@ export default async function AdminFinancePage() {
         </div>
 
         <FinanceManager
+          canFinanceDashboard={hasPermission(user, "FINANCE_DASHBOARD")}
           canVerifyPayment={hasPermission(user, "PAYMENT_VERIFY")}
           canEnterPayment={hasPermission(user, "PAYMENT_ENTRY")}
+          canCashHandover={
+            hasPermission(user, "CASH_HANDOVER") ||
+            hasPermission(user, "PAYMENT_ENTRY")
+          }
+          canExpenses={hasPermission(user, "FINANCE_EXPENSES")}
+          canDonations={hasPermission(user, "FINANCE_DONATIONS")}
           isSuperAdmin={isSuperAdmin(user)}
         />
       </div>

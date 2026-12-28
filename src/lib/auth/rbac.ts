@@ -1,12 +1,17 @@
+import { ALL_PERMISSIONS, ROLE_META } from "@/lib/auth/permission-catalog";
 import type { AdminPermission, AdminSessionUser, UserRole } from "@/types/admin";
 
+export const FINANCE_PERMISSIONS: AdminPermission[] = [
+  "FINANCE_DASHBOARD",
+  "PAYMENT_VERIFY",
+  "PAYMENT_ENTRY",
+  "CASH_HANDOVER",
+  "FINANCE_EXPENSES",
+  "FINANCE_DONATIONS",
+];
+
 export function getRoleLabelBn(role: UserRole): string {
-  const map: Record<UserRole, string> = {
-    SUPER_ADMIN: "সুপার অ্যাডমিন",
-    COMMITTEE: "কমিটি সদস্য",
-    VOLUNTEER: "স্বেচ্ছাসেবক",
-  };
-  return map[role] ?? role;
+  return ROLE_META[role]?.label_bn ?? role;
 }
 
 export function hasPermission(
@@ -15,7 +20,6 @@ export function hasPermission(
 ): boolean {
   if (!user) return false;
   if (user.role === "SUPER_ADMIN") return true;
-  if (user.role === "VOLUNTEER") return false;
   return user.permissions.includes(permission);
 }
 
@@ -25,20 +29,40 @@ export function hasAnyPermission(
 ): boolean {
   if (!user) return false;
   if (user.role === "SUPER_ADMIN") return true;
-  return permissions.some((p) => hasPermission(user, p));
+  return permissions.some((p) => user.permissions.includes(p));
 }
 
 export function hasFinancialAccess(user: AdminSessionUser | null): boolean {
   if (!user) return false;
-  if (user.role === "VOLUNTEER") return false;
   if (user.role === "SUPER_ADMIN") return true;
-  return (
-    user.permissions.includes("PAYMENT_ENTRY") ||
-    user.permissions.includes("PAYMENT_VERIFY") ||
-    user.permissions.includes("REPORTS")
-  );
+  return hasAnyPermission(user, FINANCE_PERMISSIONS);
+}
+
+export function canViewDashboardOps(user: AdminSessionUser | null): boolean {
+  if (!user) return false;
+  if (user.role === "SUPER_ADMIN") return true;
+  return hasAnyPermission(user, [
+    "DASHBOARD_OPS",
+    "REGISTRATION",
+    "ASSISTED_REGISTRATION",
+    "TICKET_SEARCH",
+    "CHECKIN",
+  ]);
+}
+
+export function canViewDashboardFinance(user: AdminSessionUser | null): boolean {
+  if (!user) return false;
+  if (user.role === "SUPER_ADMIN") return true;
+  return hasAnyPermission(user, [
+    "DASHBOARD_FINANCE",
+    "FINANCE_DASHBOARD",
+  ]);
 }
 
 export function isSuperAdmin(user: AdminSessionUser | null): boolean {
   return Boolean(user && user.role === "SUPER_ADMIN");
+}
+
+export function getAllPermissionsList(): AdminPermission[] {
+  return ALL_PERMISSIONS;
 }

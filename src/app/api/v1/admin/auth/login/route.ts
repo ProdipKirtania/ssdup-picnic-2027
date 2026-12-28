@@ -25,14 +25,16 @@ export async function POST(req: NextRequest) {
     return NextResponse.json(
       {
         error: "VALIDATION_ERROR",
-        message_bn: parsed.error.issues[0]?.message || "সঠিক ইমেইল ও পাসওয়ার্ড দিন।",
+        message_bn:
+          parsed.error.issues[0]?.message ||
+          "সঠিক ইমেইল অথবা মোবাইল নম্বর ও পাসওয়ার্ড দিন।",
       },
       { status: 400 }
     );
   }
 
   const user = await authenticateAdminCredentials(
-    parsed.data.email,
+    parsed.data.identifier,
     parsed.data.password
   );
 
@@ -40,7 +42,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json(
       {
         error: "INVALID_CREDENTIALS",
-        message_bn: "ইমেইল অথবা পাসওয়ার্ড সঠিক নয়।",
+        message_bn: "ইমেইল/মোবাইল নম্বর অথবা পাসওয়ার্ড সঠিক নয়।",
       },
       { status: 401 }
     );
