@@ -18,3 +18,84 @@ npm run dev
 শুধু মাঠ পর্যায়ের চেক-ইন ও খাবার টোকেন স্ক্যান দেখতে Volunteer: volunteer@ssdup.local এবং SsdupVolunteer@2027 দিন।
 
 4. লগইন বাটনে ক্লিক করুন: সফল হলে স্বয়ংক্রিয়ভাবে /admin ড্যাশবোর্ডে নিয়ে যাবে এবং উপরের মেনুবার থেকে সব মডিউলে যাওয়া যাবে। (অন্য রোল টেস্ট করতে চাইলে উপরে লগআউট বাটনে ক্লিক করে আবার /admin/login-এ গিয়ে অন্য অ্যাকাউন্ট দিয়ে লগইন করুন।)
+
+
+
+
+
+supabase: 
+--------------------------------
+Project: picnic
+db Pass: Pr0ject@1412==
+Region হিসেবে সিঙ্গাপুর ap-southeast-1
+https://cfhqyyokjdeqzfokbnkb.supabase.co
+
+
+Super Admin:
+------------------
+prodip.tukhor@gmail.com
+pass: P@ss123==
+user ID: 0bfbb48a-5f1f-4bcd-bbec-e7779f214a89
+
+Super admin creation query:
+------------------------------
+INSERT INTO public.users (auth_user_id, email, full_name_bn, role_code, permissions, is_active)
+VALUES (
+  '0bfbb48a-5f1f-4bcd-bbec-e7779f214a89',
+  'prodip.tukhor@gmail.com',
+  'প্রধান সমন্বয়ক (সুপার অ্যাডমিন)',
+  'SUPER_ADMIN',
+  ARRAY['REGISTRATION','PAYMENT_ENTRY','PAYMENT_VERIFY','PAPER_BOOK','TICKET_PRINT','TRANSPORT','REPORTS','COMMUNICATION'],
+  true
+);
+
+
+
+git init
+git status   # যাচাই করুন যেন .env.local এবং .data/ লিস্টে না থাকে
+git add .
+git commit -m "Initial production-ready SSDuP Picnic 2027 platform"
+git branch -M main
+git remote add origin https://github.com/ProdipKirtania/ssdup-picnic-2027.git
+git push -u origin main
+
+
+## VERCEL:
+--------------------------------
+https://ssdup-picnic.vercel.app
+
+
+
+
+
+$env:NEXT_PUBLIC_SUPABASE_URL="https://cfhqyyokjdeqzfokbnkb.supabase.co"
+$env:SUPABASE_SERVICE_ROLE_KEY="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImNmaHF5eW9ramRlcXpmb2tibmtiIiwicm9sZSI6InNlcnZpY2Vfcm9sZSIsImlhdCI6MTc5NzkwNjk4OCwiZXhwIjoyMTEzNDgyOTg4fQ.-rojf7avC22RGW61bDfPauLqRnxHk8jbp86t1jzIFA4"
+node scripts/sync-committee-to-supabase.mjs
+
+
+
+
+
+
+| Key | Value |
+| --- | --- |
+| `USE_LOCAL_MOCK` | `false` |
+| `NEXT_PUBLIC_SITE_URL` | `https://ssdup-picnic.vercel.app` |
+| `NEXT_PUBLIC_SUPABASE_URL` | 'https://cfhqyyokjdeqzfokbnkb.supabase.co' |
+| `NEXT_PUBLIC_SUPABASE_ANON_KEY` | Supabase → Settings → API থেকে `anon` `public` key |
+| `SUPABASE_SERVICE_ROLE_KEY` | 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImNmaHF5eW9ramRlcXpmb2tibmtiIiwicm9sZSI6InNlcnZpY2Vfcm9sZSIsImlhdCI6MTc5NzkwNjk4OCwiZXhwIjoyMTEzNDgyOTg4fQ.-rojf7avC22RGW61bDfPauLqRnxHk8jbp86t1jzIFA4'  Supabase → Settings → API থেকে `service_role` `secret` key |
+| `ADMIN_SESSION_SECRET` | 'K9v#R2m@X7p!L4q$T8z%N3w&Y6b*F1h?D5s+J0c=V8a^M2e!Q7r#P4x'  ৬৪+ ক্যারেক্টারের একটি র‍্যান্ডম গোপন স্ট্রিং |
+| `TICKET_QR_HMAC_SECRET` | 'R8#vQ2!mZ9@kL5$xT7&pN3*wF6?bH4+cY1=J0s^D8e%M2r!A7q' ৬৪+ ক্যারেক্টারের আলাদা র‍্যান্ডম গোপন স্ট্রিং (এটি একবার সেট করে QR প্রিন্ট শুরু করলে আর পরিবর্তন করবেন না) |
+| `NEXT_PUBLIC_BKASH_PRA_NUMBER` | (ঐচ্ছিক) আপনার বিকাশ মার্চেন্ট/পার্সোনাল নম্বর |
+
+
+
+
+
+
+সদস্য, আনন্দ ভ্রমন-২৭ আয়োজন কমিটি
+
+যুগ্ম-সাধারন সম্পাদক
+সবুজবাগ সার্বজনীন
+
+সার্বিক তত্ত্বাবধান ও সমন্বয়

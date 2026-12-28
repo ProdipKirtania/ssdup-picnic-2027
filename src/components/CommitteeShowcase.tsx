@@ -97,50 +97,35 @@ export function CommitteeShowcase({
 
   return (
     <section id="committee" aria-labelledby="committee-heading">
-      <div className="mb-6 flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
-        <div>
-          <span className="inline-flex items-center gap-1.5 rounded-full bg-[#DFF0E3] px-3 py-1 text-xs font-bold text-[#286B50]">
-            <Users className="h-3.5 w-3.5" />
-            <span>উৎসব আয়োজক পর্ষদ</span>
-          </span>
-          <h2
-            id="committee-heading"
-            className="mt-2 text-2xl font-bold text-[#286B50] sm:text-3xl"
-          >
-            কমিটি ও সাংগঠনিক কাঠামো
-          </h2>
-          <p className="mt-1 text-sm text-[#26352D]/80">
-            যাঁদের আন্তরিক শ্রম ও নেতৃত্বে সাজানো হচ্ছে সার্বজনীন আনন্দ ভ্রমণ ২০২৭
-          </p>
-        </div>
+      <div className="mb-5">
+        <h2
+          id="committee-heading"
+          className="text-xl font-bold text-[#286B50] sm:text-2xl"
+        >
+          কমিটি ও সাংগঠনিক কাঠামো
+        </h2>
+        <p className="mt-1 text-sm text-[#26352D]/75">
+          যাঁদের আন্তরিক শ্রম ও নেতৃত্বে সাজানো হচ্ছে সার্বজনীন আনন্দ ভ্রমণ ২০২৭
+        </p>
       </div>
 
-      {/* Hierarchy Stack with Connecting Visual Stems */}
-      <div className="relative space-y-6">
+      {/* Clean Hierarchy Stack */}
+      <div className="space-y-4">
         {data.groups.map((group, groupIdx) => {
           const isExpanded = expandedGroups[group.id] ?? true;
           const isExecutiveLead = group.code === "LEVEL_1" || groupIdx === 0;
           const isAdvisor =
             !isExecutiveLead && group.layout_type === "FEATURED_ADVISOR";
           const isDepartments = group.layout_type === "DEPARTMENTS";
-          const hasMoreBelow = groupIdx < data.groups.length - 1;
 
           return (
-            <div key={group.id} className="relative">
-              {/* Vertical Connector Line to Next Level */}
-              {hasMoreBelow && (
-                <div
-                  aria-hidden="true"
-                  className="pointer-events-none absolute -bottom-6 left-7 top-14 w-0.5 bg-gradient-to-b from-[#78A98B] to-[#DFF0E3] sm:left-9"
-                />
-              )}
-
+            <div key={group.id}>
               <div
                 data-testid={`committee-level-${groupIdx + 1}`}
-                className={`relative overflow-hidden rounded-3xl transition-shadow ${
+                className={`overflow-hidden rounded-2xl transition-shadow ${
                   isExecutiveLead
-                    ? "border-2 border-[#286B50] bg-gradient-to-br from-[#FFF8E9] via-white to-[#DFF0E3]/65 shadow-lg ring-2 ring-[#F5C65D]/45"
-                    : "border border-[#78A98B]/35 bg-white shadow-sm"
+                    ? "border-2 border-[#286B50]/65 bg-white shadow-sm"
+                    : "border border-[#286B50]/12 bg-white shadow-2xs"
                 }`}
               >
                 {/* Level Header (Expand/Collapse Trigger) */}
@@ -148,43 +133,35 @@ export function CommitteeShowcase({
                   type="button"
                   onClick={() => toggleGroup(group.id)}
                   aria-expanded={isExpanded}
-                  className={`flex min-h-[60px] w-full items-center justify-between gap-3 px-4 py-3.5 text-left transition-colors sm:px-6 ${
+                  className={`flex min-h-[56px] w-full items-center justify-between gap-3 px-4 py-3 text-left transition-colors sm:px-5 ${
                     isExecutiveLead
                       ? "bg-[#286B50] text-white hover:bg-[#225B44]"
-                      : "hover:bg-[#DFF0E3]/30"
+                      : "hover:bg-[#FFF8E9]/70"
                   }`}
                 >
                   <div className="flex min-w-0 items-center gap-3">
                     <span
-                      className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-2xl text-sm font-bold shadow-xs ${
+                      className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-sm font-bold ${
                         isExecutiveLead
                           ? "bg-[#F5C65D] text-[#1B4936]"
-                          : "bg-[#286B50] text-[#F5C65D]"
+                          : "bg-[#DFF0E3] text-[#286B50]"
                       }`}
                     >
                       {toBengaliDigits(groupIdx + 1)}
                     </span>
                     <div className="min-w-0">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <h3
-                          className={`font-bold ${
-                            isExecutiveLead
-                              ? "text-lg text-white sm:text-xl"
-                              : "text-base text-[#286B50] sm:text-lg"
-                          }`}
-                        >
-                          {group.name_bn}
-                        </h3>
-                        {isExecutiveLead && (
-                          <span className="inline-flex items-center gap-1 rounded-full bg-[#F5C65D] px-2.5 py-0.5 text-[11px] font-extrabold text-[#1B4936]">
-                            <Award className="h-3 w-3" />
-                            <span>মূল নির্বাহী পর্ষদ</span>
-                          </span>
-                        )}
-                      </div>
+                      <h3
+                        className={`font-bold ${
+                          isExecutiveLead
+                            ? "text-base text-white sm:text-lg"
+                            : "text-base text-[#286B50]"
+                        }`}
+                      >
+                        {group.name_bn}
+                      </h3>
                       {group.subtitle_bn && (
                         <p
-                          className={`truncate text-xs sm:text-sm ${
+                          className={`truncate text-xs ${
                             isExecutiveLead
                               ? "text-[#DFF0E3]"
                               : "text-[#26352D]/70"
@@ -197,10 +174,10 @@ export function CommitteeShowcase({
                   </div>
 
                   <span
-                    className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full ${
+                    className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full ${
                       isExecutiveLead
                         ? "bg-white/15 text-[#F5C65D]"
-                        : "bg-[#DFF0E3] text-[#286B50]"
+                        : "bg-[#DFF0E3]/60 text-[#286B50]"
                     }`}
                   >
                     <ChevronDown

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -8,10 +8,12 @@ import {
   BookOpen,
   Bus,
   ClipboardList,
+  ExternalLink,
   History,
   Image as ImageIcon,
   LayoutDashboard,
   LogOut,
+  Menu,
   Printer,
   ScanLine,
   ShieldAlert,
@@ -20,6 +22,7 @@ import {
   Users,
   UtensilsCrossed,
   Wallet,
+  X,
 } from "lucide-react";
 import { OrganizerLogo } from "@/components/OrganizerLogo";
 import {
@@ -51,6 +54,24 @@ interface AdminShellProps {
   children: React.ReactNode;
 }
 
+type NavTabKey = AdminShellProps["activeTab"];
+
+interface NavItem {
+  key: NavTabKey;
+  href: string;
+  label: string;
+  icon: typeof LayoutDashboard;
+  group: "core" | "operations" | "finance" | "cms";
+  visible: boolean;
+}
+
+const GROUP_LABELS: Record<NavItem["group"], string> = {
+  core: "মূল কার্যক্রম",
+  operations: "টিকিট ও ইভেন্ট-ডে",
+  finance: "অর্থ ও রিপোর্ট",
+  cms: "কমিটি ও কন্টেন্ট",
+};
+
 export function AdminShell({
   logoSrc,
   user,
@@ -59,63 +80,92 @@ export function AdminShell({
 }: AdminShellProps) {
   const router = useRouter();
   const [loggingOut, setLoggingOut] = useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
-  const navItems = [
+  useEffect(() => {
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key === "Escape") {
+        setMobileMenuOpen(false);
+      }
+    }
+    if (mobileMenuOpen) {
+      window.addEventListener("keydown", onKeyDown);
+      return () => window.removeEventListener("keydown", onKeyDown);
+    }
+  }, [mobileMenuOpen]);
+
+  const allNavItems: NavItem[] = [
     {
-      key: "dashboard" as const,
+      key: "dashboard",
       href: "/admin",
       label: "ড্যাশবোর্ড",
       icon: LayoutDashboard,
+      group: "core",
       visible: true,
     },
     {
-      key: "registrations" as const,
+      key: "registrations",
       href: "/admin/registrations",
       label: "নিবন্ধন তালিকা",
       icon: ClipboardList,
+      group: "core",
       visible:
         isSuperAdmin(user) ||
         hasPermission(user, "REGISTRATION") ||
         hasPermission(user, "REPORTS"),
     },
     {
-      key: "assisted" as const,
+      key: "assisted",
       href: "/admin/assisted-registration",
       label: "বুথ / ওয়াক-ইন",
       icon: UserPlus,
+      group: "core",
       visible: hasPermission(user, "REGISTRATION"),
     },
     {
-      key: "paper-book" as const,
+      key: "paper-book",
       href: "/admin/paper-book",
       label: "পেপার বুক",
       icon: BookOpen,
+      group: "core",
       visible:
         hasPermission(user, "PAPER_BOOK") ||
         hasPermission(user, "REGISTRATION"),
     },
     {
-      key: "print" as const,
+      key: "print",
       href: "/admin/print",
       label: "টিকিট ও A4 প্রিন্ট",
       icon: Printer,
+      group: "operations",
       visible:
         hasPermission(user, "TICKET_PRINT") ||
         hasPermission(user, "PAPER_BOOK") ||
         hasPermission(user, "REGISTRATION"),
     },
     {
-      key: "checkin" as const,
+      key: "checkin",
       href: "/admin/checkin",
       label: "চেক-ইন ও ফুড",
       icon: ScanLine,
+      group: "operations",
       visible: true,
     },
     {
-      key: "raffle" as const,
+      key: "transport",
+      href: "/admin/transport",
+      label: "বাস ও পরিবহন",
+      icon: Bus,
+      group: "operations",
+      visible:
+        hasPermission(user, "TRANSPORT") || hasPermission(user, "REGISTRATION"),
+    },
+    {
+      key: "raffle",
       href: "/admin/raffle",
       label: "র‍্যাফল ড্র",
       icon: Trophy,
+      group: "operations",
       visible:
         isSuperAdmin(user) ||
         hasPermission(user, "REGISTRATION") ||
@@ -123,18 +173,19 @@ export function AdminShell({
         hasPermission(user, "COMMUNICATION"),
     },
     {
-      key: "transport" as const,
-      href: "/admin/transport",
-      label: "বাস ও পরিবহন",
-      icon: Bus,
-      visible:
-        hasPermission(user, "TRANSPORT") || hasPermission(user, "REGISTRATION"),
+      key: "finance",
+      href: "/admin/finance",
+      label: "অর্থ ও হিসাব",
+      icon: Wallet,
+      group: "finance",
+      visible: hasFinancialAccess(user),
     },
     {
-      key: "reports" as const,
+      key: "reports",
       href: "/admin/reports",
       label: "রিপোর্ট ও এক্সপোর্ট",
       icon: BarChart3,
+      group: "finance",
       visible:
         isSuperAdmin(user) ||
         hasPermission(user, "REPORTS") ||
@@ -142,41 +193,56 @@ export function AdminShell({
         hasFinancialAccess(user),
     },
     {
-      key: "finance" as const,
-      href: "/admin/finance",
-      label: "অর্থ ও হিসাব",
-      icon: Wallet,
-      visible: hasFinancialAccess(user),
-    },
-    {
-      key: "committee" as const,
-      href: "/admin/committee",
-      label: "কমিটি পরিচালনা",
-      icon: Users,
-      visible: hasPermission(user, "REGISTRATION") || hasPermission(user, "COMMUNICATION"),
-    },
-    {
-      key: "food-activities" as const,
-      href: "/admin/food-activities",
-      label: "খাবার ও কার্যক্রম",
-      icon: UtensilsCrossed,
-      visible: hasPermission(user, "REGISTRATION") || hasPermission(user, "COMMUNICATION"),
-    },
-    {
-      key: "content" as const,
-      href: "/admin/content",
-      label: "ল্যান্ডিং ছবি",
-      icon: ImageIcon,
-      visible: isSuperAdmin(user),
-    },
-    {
-      key: "audit" as const,
+      key: "audit",
       href: "/admin/audit-logs",
       label: "অডিট লগ",
       icon: History,
+      group: "finance",
       visible: hasFinancialAccess(user) && hasPermission(user, "REPORTS"),
     },
-  ].filter((item) => item.visible);
+    {
+      key: "committee",
+      href: "/admin/committee",
+      label: "কমিটি পরিচালনা",
+      icon: Users,
+      group: "cms",
+      visible:
+        hasPermission(user, "REGISTRATION") ||
+        hasPermission(user, "COMMUNICATION"),
+    },
+    {
+      key: "food-activities",
+      href: "/admin/food-activities",
+      label: "খাবার ও কার্যক্রম",
+      icon: UtensilsCrossed,
+      group: "cms",
+      visible:
+        hasPermission(user, "REGISTRATION") ||
+        hasPermission(user, "COMMUNICATION"),
+    },
+    {
+      key: "content",
+      href: "/admin/content",
+      label: "ল্যান্ডিং ছবি",
+      icon: ImageIcon,
+      group: "cms",
+      visible: isSuperAdmin(user),
+    },
+  ];
+  const navItems = allNavItems.filter((item) => item.visible);
+
+  const groupedNav = (
+    ["core", "operations", "finance", "cms"] as const
+  )
+    .map((groupKey) => ({
+      groupKey,
+      label: GROUP_LABELS[groupKey],
+      items: navItems.filter((item) => item.group === groupKey),
+    }))
+    .filter((g) => g.items.length > 0);
+
+  const currentNavItem =
+    navItems.find((item) => item.key === activeTab) || navItems[0];
 
   async function handleLogout() {
     setLoggingOut(true);
@@ -189,28 +255,86 @@ export function AdminShell({
     }
   }
 
+  function renderNavLinks(onNavigate?: () => void) {
+    return (
+      <div className="space-y-4">
+        {groupedNav.map((section) => (
+          <div key={section.groupKey}>
+            <p className="mb-1.5 px-3 text-[11px] font-bold tracking-wide text-blue-200/75 uppercase">
+              {section.label}
+            </p>
+            <div className="space-y-1">
+              {section.items.map((item) => {
+                const Icon = item.icon;
+                const isActive = activeTab === item.key;
+                return (
+                  <Link
+                    key={item.key}
+                    href={item.href}
+                    onClick={onNavigate}
+                    className={`flex min-h-[44px] items-center gap-2.5 rounded-xl px-3 py-2 text-sm font-semibold transition-colors ${
+                      isActive
+                        ? "bg-[#D97706] text-white shadow-xs"
+                        : "text-blue-50 hover:bg-white/10"
+                    }`}
+                  >
+                    <Icon
+                      className={`h-4 w-4 shrink-0 ${
+                        isActive ? "text-white" : "text-amber-300/90"
+                      }`}
+                    />
+                    <span className="truncate">{item.label}</span>
+                  </Link>
+                );
+              })}
+            </div>
+          </div>
+        ))}
+      </div>
+    );
+  }
+
   return (
     <div className="min-h-screen bg-[#FFFDF7] text-slate-900">
-      <header className="sticky top-0 z-40 border-b border-amber-200 bg-[#1E3A8A] text-white print:hidden">
-        <div className="mx-auto flex max-w-6xl items-center justify-between gap-2 px-3 py-2.5 sm:px-6">
-          <Link href="/admin" className="flex min-h-[44px] min-w-0 items-center gap-2.5">
-            <OrganizerLogo src={logoSrc} size={40} />
-            <div className="min-w-0">
-              <p className="truncate text-sm font-bold text-amber-300">
-                কমিটি পরিচালনা প্যানেল
-              </p>
-              <p className="truncate text-xs text-blue-100">
-                {user.name_bn} • {getRoleLabelBn(user.role)}
-              </p>
-            </div>
-          </Link>
+      {/* Top Bar */}
+      <header className="sticky top-0 z-40 border-b border-blue-900/40 bg-[#1E3A8A] text-white shadow-xs print:hidden">
+        <div className="mx-auto flex max-w-7xl items-center justify-between gap-2 px-3 py-2.5 sm:px-6">
+          <div className="flex min-w-0 items-center gap-2">
+            {/* Mobile/Tablet Menu Drawer Toggle */}
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen(true)}
+              aria-label="অ্যাডমিন মেনু খুলুন"
+              aria-expanded={mobileMenuOpen}
+              className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-xl border border-blue-400/35 bg-[#172554] px-3 text-xs font-bold text-white hover:bg-white/10 lg:hidden"
+            >
+              <Menu className="h-4 w-4 text-amber-300" />
+              <span>মেনু</span>
+            </button>
+
+            <Link
+              href="/admin"
+              className="flex min-h-[44px] min-w-0 items-center gap-2.5"
+            >
+              <OrganizerLogo src={logoSrc} size={38} />
+              <div className="min-w-0">
+                <p className="truncate text-sm font-bold text-amber-300">
+                  কমিটি পরিচালনা প্যানেল
+                </p>
+                <p className="truncate text-xs text-blue-100">
+                  {user.name_bn} • {getRoleLabelBn(user.role)}
+                </p>
+              </div>
+            </Link>
+          </div>
 
           <div className="flex shrink-0 items-center gap-2">
             <Link
               href="/"
-              className="hidden min-h-[44px] items-center rounded-xl border border-blue-400/40 px-3 text-xs font-semibold text-white hover:bg-white/10 sm:inline-flex"
+              className="hidden min-h-[44px] items-center gap-1.5 rounded-xl border border-blue-400/40 px-3 text-xs font-semibold text-white hover:bg-white/10 sm:inline-flex"
             >
-              পাবলিক সাইট
+              <span>পাবলিক সাইট</span>
+              <ExternalLink className="h-3.5 w-3.5" />
             </Link>
             <button
               type="button"
@@ -219,39 +343,92 @@ export function AdminShell({
               className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[#B91C1C] px-3 text-xs font-bold text-white hover:bg-[#991B1B] disabled:opacity-60"
             >
               <LogOut className="h-4 w-4" />
-              <span>লগআউট</span>
+              <span className="hidden xs:inline sm:inline">লগআউট</span>
             </button>
           </div>
         </div>
 
-        {/* Mobile-safe tab navigation */}
-        <nav className="border-t border-blue-800/80 bg-[#172554]">
-          <div className="mx-auto flex max-w-6xl gap-1 overflow-x-auto px-3 py-1.5 sm:px-6">
-            {navItems.map((item) => {
-              const Icon = item.icon;
-              const isActive = activeTab === item.key;
-              return (
-                <Link
-                  key={item.key}
-                  href={item.href}
-                  className={`inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-xl px-3 text-xs font-bold transition-colors sm:text-sm ${
-                    isActive
-                      ? "bg-[#D97706] text-white"
-                      : "text-blue-100 hover:bg-white/10"
-                  }`}
-                >
-                  <Icon className="h-4 w-4 shrink-0" />
-                  <span>{item.label}</span>
-                </Link>
-              );
-            })}
+        {/* Mobile/Tablet Active Page Indicator Strip (zero horizontal scroll) */}
+        <div className="flex items-center justify-between gap-2 border-t border-blue-800/80 bg-[#172554] px-3 py-1.5 text-xs lg:hidden">
+          <div className="flex min-w-0 items-center gap-1.5 text-blue-100">
+            <span className="shrink-0 text-blue-300">বর্তমান পাতা:</span>
+            <span className="truncate font-bold text-amber-300">
+              {currentNavItem?.label}
+            </span>
           </div>
-        </nav>
+          <button
+            type="button"
+            onClick={() => setMobileMenuOpen(true)}
+            className="shrink-0 rounded-lg bg-white/10 px-2.5 py-1 font-semibold text-white hover:bg-white/20"
+          >
+            অন্য পাতায় যান
+          </button>
+        </div>
       </header>
 
-      <main className="mx-auto max-w-6xl px-3 py-5 sm:px-6 sm:py-7">
-        {children}
-      </main>
+      {/* Mobile / Tablet Slide-Over Drawer */}
+      {mobileMenuOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="অ্যাডমিন নেভিগেশন মেনু"
+          className="fixed inset-0 z-50 flex lg:hidden print:hidden"
+        >
+          <div
+            className="fixed inset-0 bg-black/50 backdrop-blur-2xs"
+            onClick={() => setMobileMenuOpen(false)}
+          />
+          <aside className="relative z-10 flex h-full w-72 max-w-[85vw] flex-col bg-[#172554] text-white shadow-2xl">
+            <div className="flex items-center justify-between border-b border-blue-800 px-4 py-3">
+              <div className="min-w-0">
+                <p className="truncate text-sm font-bold text-amber-300">
+                  সব মডিউল
+                </p>
+                <p className="truncate text-xs text-blue-200">
+                  {user.name_bn}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setMobileMenuOpen(false)}
+                aria-label="মেনু বন্ধ করুন"
+                className="flex h-11 w-11 items-center justify-center rounded-xl bg-white/10 text-white hover:bg-white/20"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <nav className="flex-1 overflow-y-auto px-3 py-4">
+              {renderNavLinks(() => setMobileMenuOpen(false))}
+            </nav>
+
+            <div className="border-t border-blue-800 p-3">
+              <Link
+                href="/"
+                onClick={() => setMobileMenuOpen(false)}
+                className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border border-blue-400/35 bg-white/5 text-xs font-bold text-white hover:bg-white/10"
+              >
+                <span>পাবলিক সাইট দেখুন</span>
+                <ExternalLink className="h-3.5 w-3.5" />
+              </Link>
+            </div>
+          </aside>
+        </div>
+      )}
+
+      {/* Desktop Left Sidebar + Fluid Content Area */}
+      <div className="mx-auto max-w-7xl lg:flex lg:items-start print:block print:max-w-none">
+        <aside
+          aria-label="অ্যাডমিন নেভিগেশন"
+          className="hidden lg:sticky lg:top-[65px] lg:block lg:h-[calc(100vh-65px)] lg:w-64 lg:shrink-0 lg:overflow-y-auto lg:bg-[#172554] lg:px-3 lg:py-4 lg:text-white print:hidden"
+        >
+          {renderNavLinks()}
+        </aside>
+
+        <main className="min-w-0 flex-1 px-3 py-5 sm:px-6 sm:py-7 print:p-0">
+          {children}
+        </main>
+      </div>
     </div>
   );
 }

@@ -13,7 +13,6 @@ import {
   Home,
   Hourglass,
   Leaf,
-  PartyPopper,
   Sparkles,
   Sun,
   Ticket,
@@ -439,29 +438,23 @@ export function FoodActivitiesShowcase({
       {/* Hidden anchor compatibility for #schedule */}
       <span id="schedule" className="sr-only" aria-hidden="true" />
 
-      <div className="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
-        <div>
-          <span className="inline-flex items-center gap-1.5 rounded-full bg-[#DFF0E3] px-3 py-1 text-xs font-bold text-[#286B50]">
-            <Sparkles className="h-3.5 w-3.5" />
-            <span>খাবার, খেলাধুলা ও দিনব্যাপী কর্মসূচি</span>
-          </span>
-          <h2
-            id="food-activities-heading"
-            className="mt-2 text-2xl font-bold text-[#26352D] sm:text-3xl"
-          >
-            খাবার, খেলাধুলা ও আনন্দ আয়োজন
-          </h2>
-          <p className="mt-1 text-sm text-[#286B50]/85">
-            সার্বজনীন আনন্দ ভ্রমণ ২০২৭-এর খাবারের তালিকা, ক্রীড়া প্রতিযোগিতা, সাংস্কৃতিক অনুষ্ঠান ও সময়সূচি
-          </p>
-        </div>
+      <div>
+        <h2
+          id="food-activities-heading"
+          className="text-xl font-bold text-[#286B50] sm:text-2xl"
+        >
+          খাবার, খেলাধুলা ও আনন্দ আয়োজন
+        </h2>
+        <p className="mt-1 text-sm text-[#26352D]/75">
+          খেলাধুলা, সাংস্কৃতিক পর্ব, খাবারের মেনু ও সময়সূচি
+        </p>
       </div>
 
-      {/* 4 Primary Public Navigation Tabs */}
+      {/* 4 Clean Navigation Tabs */}
       <div
         role="tablist"
         aria-label="খাবার ও আয়োজনের বিভাগ"
-        className="grid grid-cols-2 gap-2 rounded-3xl border border-[#78A98B]/40 bg-white p-2 shadow-sm sm:grid-cols-4"
+        className="grid grid-cols-2 gap-1.5 rounded-2xl border border-[#286B50]/12 bg-white p-1.5 shadow-2xs sm:grid-cols-4"
       >
         {tabs.map(({ key, label, Icon }) => {
           const selected = activeTab === key;
@@ -492,29 +485,25 @@ export function FoodActivitiesShowcase({
       {/* TAB: FOOD MENU */}
       {activeTab === "food" && (
         <div role="tabpanel" className="space-y-5">
-          {/* Illustrated Picnic Feast Banner */}
-          <div className="grid grid-cols-1 items-center gap-4 overflow-hidden rounded-3xl border border-[#78A98B]/40 bg-gradient-to-br from-white via-[#FFF8E9] to-[#DFF0E3]/60 p-4 shadow-sm sm:grid-cols-12 sm:p-5">
-            <div className="sm:col-span-5">
-              <div className="relative mx-auto h-44 w-full max-w-[260px] overflow-hidden rounded-2xl border border-[#78A98B]/25 bg-white p-2 shadow-xs sm:h-48">
+          {/* Clean Feast Illustration Banner */}
+          <div className="grid grid-cols-1 items-center gap-4 rounded-2xl border border-[#286B50]/12 bg-white p-4 shadow-2xs sm:grid-cols-12 sm:p-5">
+            <div className="sm:col-span-4">
+              <div className="relative mx-auto h-40 w-full max-w-[220px] sm:h-44">
                 <Image
                   src="/images/illustrations/picnic-feast-buffet.png"
                   alt="সার্বজনীন আনন্দ ভ্রমণ ২০২৭ প্রীতিভোজ ও খাবার আয়োজন"
                   fill
-                  sizes="(max-width: 640px) 260px, 260px"
-                  className="object-contain p-1"
+                  sizes="(max-width: 640px) 220px, 220px"
+                  className="object-contain"
                 />
               </div>
             </div>
-            <div className="space-y-2 text-center sm:col-span-7 sm:text-left">
-              <span className="inline-flex items-center gap-1.5 rounded-full bg-[#F5C65D]/45 px-3 py-1 text-xs font-bold text-[#26352D]">
-                <Utensils className="h-3.5 w-3.5 text-[#286B50]" />
-                <span>সকালের নাশতা, প্রীতিভোজ ও বিকেলের নাশতা</span>
-              </span>
-              <h3 className="text-lg font-bold text-[#286B50] sm:text-xl">
+            <div className="space-y-1.5 text-center sm:col-span-8 sm:text-left">
+              <h3 className="text-lg font-bold text-[#286B50]">
                 দিনব্যাপী স্বাস্থ্যসম্মত ও সুস্বাদু আপ্যায়ন
               </h3>
-              <p className="text-xs leading-relaxed text-[#26352D]/85 sm:text-sm">
-                পরিবার ও প্রিয়জনদের সবার পছন্দ অনুযায়ী সকালের নাশতা, দুপুরের আমিষ ও নিরামিষ আলাদা প্রীতিভোজ এবং বিকেলের হালকা নাশতার পরিচ্ছন্ন ব্যবস্থা।
+              <p className="text-xs leading-relaxed text-[#26352D]/80 sm:text-sm">
+                সকালের নাশতা, দুপুরের আমিষ ও নিরামিষ আলাদা প্রীতিভোজ এবং বিকেলের হালকা নাশতার ব্যবস্থা।
               </p>
             </div>
           </div>
@@ -768,29 +757,25 @@ export function FoodActivitiesShowcase({
       {/* TAB: SPORTS & GAMES */}
       {activeTab === "games" && (
         <div role="tabpanel" className="space-y-5">
-          {/* Illustrated Sports & Cultural Joy Banner */}
-          <div className="grid grid-cols-1 items-center gap-4 overflow-hidden rounded-3xl border border-[#78A98B]/40 bg-gradient-to-br from-white via-[#FFF8E9] to-[#DFF0E3]/65 p-4 shadow-sm sm:grid-cols-12 sm:p-5">
-            <div className="sm:col-span-5">
-              <div className="relative mx-auto h-44 w-full max-w-[260px] overflow-hidden rounded-2xl border border-[#78A98B]/25 bg-white p-2 shadow-xs sm:h-48">
+          {/* Clean Sports & Cultural Joy Banner */}
+          <div className="grid grid-cols-1 items-center gap-4 rounded-2xl border border-[#286B50]/12 bg-white p-4 shadow-2xs sm:grid-cols-12 sm:p-5">
+            <div className="sm:col-span-4">
+              <div className="relative mx-auto h-40 w-full max-w-[220px] sm:h-44">
                 <Image
                   src="/images/illustrations/games-cultural-joy.png"
                   alt="দড়ি টানাটানি, শিশুদের খেলা ও সাংস্কৃতিক আনন্দ"
                   fill
-                  sizes="(max-width: 640px) 260px, 260px"
-                  className="object-contain p-1"
+                  sizes="(max-width: 640px) 220px, 220px"
+                  className="object-contain"
                 />
               </div>
             </div>
-            <div className="space-y-2 text-center sm:col-span-7 sm:text-left">
-              <span className="inline-flex items-center gap-1.5 rounded-full bg-[#DFF0E3] px-3 py-1 text-xs font-bold text-[#286B50]">
-                <Trophy className="h-3.5 w-3.5" />
-                <span>সবুজ মাঠে সবার অংশগ্রহণ</span>
-              </span>
-              <h3 className="text-lg font-bold text-[#286B50] sm:text-xl">
+            <div className="space-y-1.5 text-center sm:col-span-8 sm:text-left">
+              <h3 className="text-lg font-bold text-[#286B50]">
                 শিশু, বড় ও পারিবারিক ক্রীড়া প্রতিযোগিতা
               </h3>
-              <p className="text-xs leading-relaxed text-[#26352D]/85 sm:text-sm">
-                দড়ি টানাটানি, বিস্কুট দৌড়, চকলেট দৌড়, মিউজিক্যাল চেয়ার ও দম্পতি/পারিবারিক খেলায় বিজয়ীদের জন্য থাকছে আকর্ষণীয় পুরস্কার।
+              <p className="text-xs leading-relaxed text-[#26352D]/80 sm:text-sm">
+                দড়ি টানাটানি, বিস্কুট দৌড়, চকলেট দৌড়, মিউজিক্যাল চেয়ার ও দম্পতি/পারিবারিক খেলায় বিজয়ীদের জন্য আকর্ষণীয় পুরস্কার।
               </p>
             </div>
           </div>
@@ -828,26 +813,23 @@ export function FoodActivitiesShowcase({
             const meta = GAME_CATEGORY_META[cat];
             if (catGames.length === 0) return null;
             return (
-              <div
-                key={cat}
-                className="space-y-3 rounded-3xl border border-[#78A98B]/35 bg-[#FFF8E9]/60 p-4 sm:p-5"
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-start gap-3">
-                    <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-[#DFF0E3] text-[#286B50]">
-                      <meta.Icon className="h-5 w-5" />
-                    </div>
+              <div key={cat} className="space-y-3 pt-1">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#286B50]/10 pb-2">
+                  <div className="flex items-center gap-2.5">
+                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#DFF0E3] text-[#286B50]">
+                      <meta.Icon className="h-4 w-4" />
+                    </span>
                     <div>
-                      <h3 className="text-lg font-bold text-[#286B50]">
+                      <h3 className="text-base font-bold text-[#286B50] sm:text-lg">
                         {meta.title_bn}
                       </h3>
-                      <p className="text-xs text-[#26352D]/80 sm:text-sm">
+                      <p className="text-xs text-[#26352D]/70">
                         {meta.subtitle_bn}
                       </p>
                     </div>
                   </div>
                   <span
-                    className={`rounded-full border px-3 py-1 text-xs font-bold ${meta.badgeClass}`}
+                    className={`rounded-full border px-2.5 py-0.5 text-xs font-bold ${meta.badgeClass}`}
                   >
                     {toBengaliDigits(catGames.length)}টি খেলা
                   </span>
@@ -865,28 +847,23 @@ export function FoodActivitiesShowcase({
       {/* TAB: ENTERTAINMENT & SPECIAL ACTIVITIES */}
       {activeTab === "activities" && (
         <div role="tabpanel" className="space-y-4">
-          <div className="flex flex-col gap-3 rounded-3xl border border-[#78A98B]/40 bg-gradient-to-r from-white via-[#FFF8E9] to-[#DFF0E3]/55 p-4 shadow-xs sm:flex-row sm:items-center">
-            <div className="relative h-24 w-24 shrink-0 self-center overflow-hidden rounded-2xl border border-[#78A98B]/30 bg-white p-1.5 sm:self-auto">
+          <div className="flex flex-col items-center gap-3 rounded-2xl border border-[#286B50]/12 bg-white p-4 text-center shadow-2xs sm:flex-row sm:text-left">
+            <div className="relative h-20 w-20 shrink-0">
               <Image
                 src="/images/illustrations/games-cultural-joy.png"
                 alt="সাংস্কৃতিক অনুষ্ঠান ও আনন্দ আড্ডা"
                 fill
-                sizes="96px"
-                className="object-contain p-0.5"
+                sizes="80px"
+                className="object-contain"
               />
             </div>
-            <div className="flex items-start gap-3 text-center sm:text-left">
-              <span className="hidden h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#F5C65D]/40 text-[#286B50] sm:flex">
-                <PartyPopper className="h-5 w-5" />
-              </span>
-              <div>
-                <h3 className="text-base font-bold text-[#286B50] sm:text-lg">
-                  বিশেষ বিনোদন, সাংস্কৃতিক ও র‍্যাফল আয়োজন
-                </h3>
-                <p className="mt-0.5 text-xs text-slate-600 sm:text-sm">
-                  দিনব্যাপী মঞ্চ, গান-বাজনা, ফটো বুথ, কিডস কর্নার, ওপেন মাইক ও আকর্ষণীয় র‍্যাফল ড্র
-                </p>
-              </div>
+            <div>
+              <h3 className="text-base font-bold text-[#286B50] sm:text-lg">
+                বিশেষ বিনোদন, সাংস্কৃতিক ও র‍্যাফল আয়োজন
+              </h3>
+              <p className="mt-0.5 text-xs text-slate-600 sm:text-sm">
+                দিনব্যাপী মঞ্চ, গান-বাজনা, ফটো বুথ, কিডস কর্নার, ওপেন মাইক ও আকর্ষণীয় র‍্যাফল ড্র
+              </p>
             </div>
           </div>
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
