@@ -13,9 +13,11 @@ import {
 } from "lucide-react";
 import { CommitteeShowcase } from "@/components/CommitteeShowcase";
 import { CountdownTimer } from "@/components/CountdownTimer";
+import { DualSignature } from "@/components/DualSignature";
 import { FaqAccordion } from "@/components/FaqAccordion";
 import { FoodActivitiesShowcase } from "@/components/FoodActivitiesShowcase";
 import { OrganizerLogo } from "@/components/OrganizerLogo";
+import { ParticipantUserGuide } from "@/components/ParticipantUserGuide";
 import { ShareButtons } from "@/components/ShareButtons";
 import { SiteFooter } from "@/components/SiteFooter";
 import { SiteHeader } from "@/components/SiteHeader";
@@ -116,7 +118,7 @@ export default async function LandingPage() {
                   </span>
                 </div>
 
-                <div className="mt-5 w-full max-w-md">
+                <div id="countdown" className="mt-5 w-full max-w-md scroll-mt-20">
                   <CountdownTimer targetIsoDate="2027-02-05T06:30:00+06:00" />
                 </div>
               </div>
@@ -229,7 +231,7 @@ export default async function LandingPage() {
         </section>
 
         <div className="mx-auto max-w-5xl space-y-12 px-4 py-10 sm:px-6 sm:py-12">
-          {/* 1: Live Registration Stats */}
+          {/* 1: Event Highlights (Live Registration Stats) */}
           <section aria-labelledby="counter-heading">
             <div className="rounded-2xl border border-[#286B50]/12 bg-white p-4 shadow-2xs sm:p-5">
               <div className="mb-3 flex items-center justify-between gap-2">
@@ -274,7 +276,35 @@ export default async function LandingPage() {
             </div>
           </section>
 
-          {/* 2: Natural Picnic Photo Gallery */}
+          {/* 2: Participant User Guide (Immediately after Hero, Countdown & Highlights) */}
+          <ParticipantUserGuide />
+
+          {/* 3: অনুষ্ঠান পরিচিতি (Event Introduction) */}
+          <section
+            id="overview"
+            aria-labelledby="overview-heading"
+            className="scroll-mt-20 rounded-2xl border border-[#286B50]/12 bg-white p-5 shadow-2xs sm:p-6"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2
+                id="overview-heading"
+                className="text-xl font-bold text-[#286B50] sm:text-2xl"
+              >
+                অনুষ্ঠান পরিচিতি
+              </h2>
+              <span className="rounded-full bg-[#FFF8E9] px-3 py-1 text-xs font-bold text-[#78530E] ring-1 ring-[#F5C65D]">
+                {event.event_date_bn}
+              </span>
+            </div>
+            <p className="mt-2.5 text-sm leading-relaxed text-[#26352D]/90 sm:text-base">
+              {settings.hero_subtitle_bn} —{" "}
+              <strong>{event.organizer_bn}</strong>-এর উদ্যোগে{" "}
+              <strong>{event.venue_bn}</strong>-এ আয়োজিত হচ্ছে দিনব্যাপী{" "}
+              <strong>{event.title_bn}</strong>। শিশু, নারী, প্রবীণ ও সকল পরিবারের সদস্যদের নিয়ে আনন্দ, মিলনমেলা, খেলাধুলা, সাংস্কৃতিক অনুষ্ঠান এবং প্রীতিভোজের এক বর্ণাঢ্য আয়োজন।
+            </p>
+          </section>
+
+          {/* 4: Natural Picnic Photo Gallery */}
           <section id="gallery" aria-labelledby="gallery-heading">
             <h2
               id="gallery-heading"
@@ -563,16 +593,26 @@ export default async function LandingPage() {
                 venue={event.venue_bn}
               />
             </div>
-            <div className="mt-5 border-t border-white/15 pt-4">
+            <div className="mt-5 grid grid-cols-1 gap-3 border-t border-white/15 pt-4 sm:grid-cols-2">
               <Link
                 href="/register"
-                className="inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-[#F5C65D] px-6 text-base font-bold text-[#1B4936] transition-colors hover:bg-[#F7D179]"
+                className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-xl bg-[#F5C65D] px-6 text-base font-bold text-[#1B4936] transition-colors hover:bg-[#F7D179]"
               >
                 <span>অনলাইন নিবন্ধন ফর্ম খুলুন</span>
                 <ArrowRight className="h-4 w-4" />
               </Link>
+              <Link
+                href="/my-ticket"
+                className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-xl border border-white/30 bg-white/10 px-6 text-base font-bold text-white transition-colors hover:bg-white/20"
+              >
+                <QrCode className="h-4 w-4 text-[#F5C65D]" />
+                <span>টিকিট যাচাই করুন</span>
+              </Link>
             </div>
           </section>
+
+          {/* Dual Organizer Signature Above Footer */}
+          <DualSignature variant="banner" />
         </div>
       </main>
 

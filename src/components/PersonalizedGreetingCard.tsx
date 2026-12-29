@@ -1,12 +1,11 @@
 "use client";
 
 import { CalendarDays, MapPin, Sparkles } from "lucide-react";
+import { DualSignature } from "@/components/DualSignature";
 import {
   getPicnicCountdown,
   PICNIC_EVENT_DATE_BN,
   PICNIC_EVENT_VENUE_BN,
-  PICNIC_SIGNATURE_NAME,
-  PICNIC_SIGNATURE_ROLE,
 } from "@/lib/picnic-countdown";
 
 export type GreetingDisplayState =
@@ -223,14 +222,8 @@ export function PersonalizedGreetingCard({
             </div>
           )}
 
-          {/* Mandatory Signature */}
-          <div className="border-t border-black/10 pt-2.5 text-xs font-semibold text-[#1B3A2B] sm:text-sm">
-            শুভেচ্ছান্তে-{" "}
-            <strong className="font-bold text-[#286B50]">
-              {PICNIC_SIGNATURE_NAME}
-            </strong>
-            , {PICNIC_SIGNATURE_ROLE}
-          </div>
+          {/* Dual Organizer Signature */}
+          <DualSignature variant="compact" />
         </div>
       </div>
     </section>

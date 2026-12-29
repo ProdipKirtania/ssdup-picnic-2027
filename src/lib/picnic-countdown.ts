@@ -3,8 +3,11 @@ import { toBengaliDigits } from "@/lib/bengali";
 export const PICNIC_EVENT_DATE_DHAKA = "2027-02-05";
 export const PICNIC_EVENT_DATE_BN = "৫ ফেব্রুয়ারি ২০২৭, শুক্রবার";
 export const PICNIC_EVENT_VENUE_BN = "আপন ভুবন, খিলগাঁও, পুবাইল, গাজীপুর";
+export const PICNIC_SIGNATURE_HEADING = "শুভেচ্ছান্তে-";
 export const PICNIC_SIGNATURE_NAME = "প্রদীপ কির্ত্তনীয়া";
-export const PICNIC_SIGNATURE_ROLE = "আহবায়ক, আনন্দ ভ্রমন ২০২৭";
+export const PICNIC_SIGNATURE_ROLE = "আহবায়ক, আনন্দ ভ্রমন-২০২৭";
+export const PICNIC_CO_SIGNATURE_NAME = "অরবিন্দু দেবনাথ";
+export const PICNIC_CO_SIGNATURE_ROLE = "সদস্য সচিব, আনন্দ ভ্রমন-২০২৭";
 
 export type PicnicCountdownPhase = "BEFORE" | "EVENT_DAY" | "AFTER";
 

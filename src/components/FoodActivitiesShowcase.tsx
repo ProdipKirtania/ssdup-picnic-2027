@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Image from "next/image";
 import {
   Baby,
@@ -136,6 +136,37 @@ export function FoodActivitiesShowcase({
   data: PublicFoodActivitiesData;
 }) {
   const [activeTab, setActiveTab] = useState<PublicTabKey>("games");
+
+  useEffect(() => {
+    const hashToTab: Record<string, PublicTabKey> = {
+      "#food-menu": "food",
+      "#games": "games",
+      "#cultural": "activities",
+      "#schedule": "schedule",
+    };
+
+    function syncFromHash() {
+      const targetTab = hashToTab[window.location.hash];
+      if (targetTab) {
+        setActiveTab(targetTab);
+      }
+    }
+
+    function handleCustomTabEvent(e: Event) {
+      const custom = e as CustomEvent<{ tab?: PublicTabKey }>;
+      if (custom.detail?.tab) {
+        setActiveTab(custom.detail.tab);
+      }
+    }
+
+    syncFromHash();
+    window.addEventListener("hashchange", syncFromHash);
+    window.addEventListener("ssdup-switch-food-tab", handleCustomTabEvent);
+    return () => {
+      window.removeEventListener("hashchange", syncFromHash);
+      window.removeEventListener("ssdup-switch-food-tab", handleCustomTabEvent);
+    };
+  }, []);
   const [gameCategoryFilter, setGameCategoryFilter] = useState<
     "ALL" | GameCategory
   >("ALL");
@@ -435,8 +466,11 @@ export function FoodActivitiesShowcase({
       aria-labelledby="food-activities-heading"
       className="scroll-mt-20 space-y-5"
     >
-      {/* Hidden anchor compatibility for #schedule */}
+      {/* Anchor compatibility for direct links from User Guide & Nav */}
       <span id="schedule" className="sr-only" aria-hidden="true" />
+      <span id="food-menu" className="sr-only" aria-hidden="true" />
+      <span id="games" className="sr-only" aria-hidden="true" />
+      <span id="cultural" className="sr-only" aria-hidden="true" />
 
       <div>
         <h2
