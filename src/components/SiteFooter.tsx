@@ -35,22 +35,22 @@ export function SiteFooter({
 
           <div className="flex flex-wrap gap-2">
             <Link
-              href="/"
+              href="/my-ticket"
               className="inline-flex min-h-[44px] items-center rounded-xl border border-[#DFF0E3]/30 px-4 text-sm font-medium text-white transition-colors hover:bg-white/10"
             >
-              মূল পাতা
+              টিকিট চেক
             </Link>
             <Link
               href="/register"
               className="inline-flex min-h-[44px] items-center rounded-xl bg-[#F5C65D] px-4 text-sm font-bold text-[#1B4936] transition-colors hover:bg-[#F7D179]"
             >
-              অনলাইন নিবন্ধন
+              পিকনিক নিবন্ধন
             </Link>
             <Link
-              href="/my-ticket"
+              href="/admin/login"
               className="inline-flex min-h-[44px] items-center rounded-xl border border-[#DFF0E3]/30 px-4 text-sm font-medium text-white transition-colors hover:bg-white/10"
             >
-              আমার টিকিট
+              ইউজার লগইন
             </Link>
           </div>
         </div>

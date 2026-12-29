@@ -8,7 +8,8 @@ import {
   LogIn,
   MapPin,
   Phone,
-  Ticket,
+  QrCode,
+  UserPlus,
 } from "lucide-react";
 import { CommitteeShowcase } from "@/components/CommitteeShowcase";
 import { CountdownTimer } from "@/components/CountdownTimer";
@@ -118,30 +119,6 @@ export default async function LandingPage() {
                 <div className="mt-5 w-full max-w-md">
                   <CountdownTimer targetIsoDate="2027-02-05T06:30:00+06:00" />
                 </div>
-
-                <div className="mt-5 grid w-full max-w-lg grid-cols-1 gap-2.5 sm:grid-cols-3">
-                  <Link
-                    href="/my-ticket"
-                    className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-2xl border border-[#286B50]/30 bg-white px-4 text-sm font-bold text-[#286B50] shadow-xs transition-colors hover:bg-[#DFF0E3]/60"
-                  >
-                    <Ticket className="h-4 w-4 shrink-0" />
-                    <span>টিকিট চেক</span>
-                  </Link>
-                  <Link
-                    href="/register"
-                    className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-2xl bg-[#286B50] px-4 text-sm font-bold text-white shadow-sm transition-colors hover:bg-[#1E533E]"
-                  >
-                    <span>পিকনিক নিবন্ধন</span>
-                    <ArrowRight className="h-4 w-4 shrink-0 text-[#F5C65D]" />
-                  </Link>
-                  <Link
-                    href="/admin/login"
-                    className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-2xl border border-[#286B50]/25 bg-[#F5C65D]/40 px-4 text-sm font-bold text-[#1B4936] transition-colors hover:bg-[#F5C65D]/70"
-                  >
-                    <LogIn className="h-4 w-4 shrink-0" />
-                    <span>ইউজার লগইন</span>
-                  </Link>
-                </div>
               </div>
 
               {/* Right Column: Clean SSDuP Bus Illustration (1st Viewport) */}
@@ -153,10 +130,100 @@ export default async function LandingPage() {
                     width={800}
                     height={800}
                     priority
-                    className="mx-auto h-44 w-full object-contain sm:h-64 lg:h-[330px]"
+                    className="mx-auto h-44 w-full object-contain sm:h-64 lg:h-[310px]"
                   />
                 </div>
               </div>
+            </div>
+
+            {/* Three Distinct Primary Navigation Cards */}
+            <div
+              aria-label="প্রাথমিক সেবা কার্ডসমূহ"
+              className="mt-7 grid grid-cols-1 gap-3.5 sm:grid-cols-3"
+            >
+              <Link
+                href="/my-ticket"
+                className="group flex flex-col justify-between rounded-2xl border-2 border-[#286B50]/20 bg-white p-4 shadow-xs transition hover:-translate-y-0.5 hover:border-[#286B50] hover:shadow-md"
+              >
+                <div>
+                  <div className="flex items-center gap-2.5">
+                    <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#DFF0E3] text-[#286B50]">
+                      <QrCode className="h-5 w-5" />
+                    </span>
+                    <div>
+                      <h2 className="text-base font-bold text-[#286B50]">
+                        টিকিট চেক
+                      </h2>
+                      <p className="text-[11px] font-semibold text-[#286B50]/75">
+                        Ticket Check
+                      </p>
+                    </div>
+                  </div>
+                  <p className="mt-2.5 text-xs leading-relaxed text-slate-600">
+                    Ticket ID ও মোবাইল নম্বর অথবা সরাসরি QR Code স্ক্যান করে টিকিট ও পেমেন্ট স্ট্যাটাস যাচাই করুন।
+                  </p>
+                </div>
+                <span className="mt-3 inline-flex items-center gap-1 text-xs font-bold text-[#286B50] group-hover:underline">
+                  <span>টিকিট যাচাই করুন</span>
+                  <ArrowRight className="h-3.5 w-3.5" />
+                </span>
+              </Link>
+
+              <Link
+                href="/register"
+                className="group flex flex-col justify-between rounded-2xl border-2 border-[#286B50] bg-[#286B50] p-4 text-white shadow-sm transition hover:-translate-y-0.5 hover:bg-[#1E533E] hover:shadow-md"
+              >
+                <div>
+                  <div className="flex items-center gap-2.5">
+                    <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#F5C65D] text-[#1B4936]">
+                      <UserPlus className="h-5 w-5" />
+                    </span>
+                    <div>
+                      <h2 className="text-base font-bold text-white">
+                        পিকনিক নিবন্ধন
+                      </h2>
+                      <p className="text-[11px] font-semibold text-[#F5C65D]">
+                        Picnic Registration
+                      </p>
+                    </div>
+                  </div>
+                  <p className="mt-2.5 text-xs leading-relaxed text-[#DFF0E3]">
+                    একক ও পারিবারিক নিবন্ধন, বিল্ডিং নির্বাচন, স্বয়ংক্রিয় ফি হিসাব এবং পেমেন্ট সাবমিশন করুন।
+                  </p>
+                </div>
+                <span className="mt-3 inline-flex items-center gap-1 text-xs font-bold text-[#F5C65D] group-hover:underline">
+                  <span>নিবন্ধন শুরু করুন</span>
+                  <ArrowRight className="h-3.5 w-3.5" />
+                </span>
+              </Link>
+
+              <Link
+                href="/admin/login"
+                className="group flex flex-col justify-between rounded-2xl border-2 border-[#F5C65D] bg-[#FFF8E9] p-4 shadow-xs transition hover:-translate-y-0.5 hover:bg-[#F5C65D]/35 hover:shadow-md"
+              >
+                <div>
+                  <div className="flex items-center gap-2.5">
+                    <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#F5C65D]/70 text-[#1B4936]">
+                      <LogIn className="h-5 w-5" />
+                    </span>
+                    <div>
+                      <h2 className="text-base font-bold text-[#1B4936]">
+                        ইউজার লগইন
+                      </h2>
+                      <p className="text-[11px] font-semibold text-[#78530E]">
+                        User Login
+                      </p>
+                    </div>
+                  </div>
+                  <p className="mt-2.5 text-xs leading-relaxed text-slate-700">
+                    হিসাব, টিকিট অ্যাসিস্ট্যান্ট, কমিটি, স্বেচ্ছাসেবক ও অ্যাডমিন প্যানেলে নিরাপদ প্রবেশ।
+                  </p>
+                </div>
+                <span className="mt-3 inline-flex items-center gap-1 text-xs font-bold text-[#1B4936] group-hover:underline">
+                  <span>লগইন করুন</span>
+                  <ArrowRight className="h-3.5 w-3.5" />
+                </span>
+              </Link>
             </div>
           </div>
         </section>

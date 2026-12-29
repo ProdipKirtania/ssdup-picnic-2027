@@ -32,6 +32,7 @@ import {
   listMockPayments,
   listMockSponsorships,
   MockStoreError,
+  recordMockAuditEvent,
   recordMockPaymentOnRegistration,
   registerMockCommitteeFamily,
   removeMockGalleryItem,
@@ -93,7 +94,10 @@ import {
   sbVoidPaperSerial,
   sbVoidSponsorship,
 } from "@/lib/services/supabase-admin";
-import { extractErrorMessage } from "@/lib/services/supabase-helpers";
+import {
+  extractErrorMessage,
+  getActiveEventIdFromSupabase,
+} from "@/lib/services/supabase-helpers";
 import { getPaymentMethodLabelBn } from "@/lib/bengali";
 import { getSupabaseServerClient } from "@/lib/supabase/server";
 import type {
@@ -1029,4 +1033,28 @@ export async function getFinanceAnalytics(
     channel_revenue: channelRevenue,
     collector_summary: collectorSummary,
   };
+}
+
+export async function recordSystemAuditEvent(
+  actor: { type: string; id: string | null; name: string | null },
+  action: string,
+  entityType: string,
+  entityId: string | null,
+  details: Record<string, unknown>
+): Promise<void> {
+  const supabase = getSupabaseServerClient();
+  if (!supabase) {
+    recordMockAuditEvent(actor, action, entityType, entityId, details);
+    return;
+  }
+  const eventId = await getActiveEventIdFromSupabase(supabase);
+  await supabase.from("audit_logs").insert({
+    event_id: eventId,
+    actor_type: actor.type,
+    actor_id: actor.id,
+    action,
+    entity_type: entityType,
+    entity_id: entityId,
+    details: { ...details, actor_name: actor.name || actor.type },
+  });
 }

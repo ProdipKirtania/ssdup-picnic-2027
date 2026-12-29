@@ -1,9 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
+import { resolveRoleHomePath } from "@/lib/auth/navigation";
 import {
   attachSessionCookie,
   authenticateAdminCredentials,
 } from "@/lib/auth/session";
 import { checkRateLimit } from "@/lib/rate-limit";
+import { recordSystemAuditEvent } from "@/lib/services/admin-service";
 import { adminLoginSchema } from "@/lib/validation-admin";
 
 export async function POST(req: NextRequest) {
@@ -39,6 +41,14 @@ export async function POST(req: NextRequest) {
   );
 
   if (!user) {
+    await recordSystemAuditEvent(
+      { type: "PUBLIC_AUTH", id: null, name: parsed.data.identifier.trim() },
+      "USER_LOGIN_FAILED",
+      "users",
+      null,
+      { module: "RBAC", identifier: parsed.data.identifier.trim(), ip }
+    ).catch(() => null);
+
     return NextResponse.json(
       {
         error: "INVALID_CREDENTIALS",
@@ -48,7 +58,19 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const response = NextResponse.json({ user }, { status: 200 });
+  const redirectTo = resolveRoleHomePath(user);
+  await recordSystemAuditEvent(
+    { type: user.role, id: user.id, name: user.name_bn },
+    "USER_LOGIN",
+    "users",
+    user.id,
+    { module: "RBAC", role: user.role, redirect_to: redirectTo, ip }
+  ).catch(() => null);
+
+  const response = NextResponse.json(
+    { user, redirect_to: redirectTo },
+    { status: 200 }
+  );
   attachSessionCookie(response, user, req);
   return response;
 }

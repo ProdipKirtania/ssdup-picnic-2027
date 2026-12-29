@@ -18,6 +18,15 @@ SET permissions = (
 updated_at = NOW()
 WHERE role_code = 'SUPER_ADMIN';
 
+UPDATE role_permissions
+SET permissions = (
+  SELECT ARRAY(
+    SELECT DISTINCT unnest(COALESCE(permissions, ARRAY[]::TEXT[]) || ARRAY['REPORTS'])
+  )
+),
+updated_at = NOW()
+WHERE role_code = 'HISHAB';
+
 -- 2. Ensure RLS is enabled on all financial, operational, and RBAC tables
 ALTER TABLE IF EXISTS payments ENABLE ROW LEVEL SECURITY;
 ALTER TABLE IF EXISTS payment_verifications ENABLE ROW LEVEL SECURITY;

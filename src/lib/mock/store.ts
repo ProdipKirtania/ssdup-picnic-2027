@@ -975,6 +975,18 @@ function appendAudit(
   });
 }
 
+export function recordMockAuditEvent(
+  actor: { type: string; id: string | null; name: string | null },
+  action: string,
+  entityType: string,
+  entityId: string | null,
+  details: Record<string, unknown>
+): void {
+  const state = loadState();
+  appendAudit(state, actor, action, entityType, entityId, details);
+  saveState(state);
+}
+
 function generateTrackingCode(state: MockDbState): string {
   let trackingCode = "";
   do {

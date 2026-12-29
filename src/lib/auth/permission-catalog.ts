@@ -247,6 +247,7 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<UserRole, AdminPermission[]> = {
     "CASH_HANDOVER",
     "FINANCE_EXPENSES",
     "FINANCE_DONATIONS",
+    "REPORTS",
   ],
   TICKET_ASSISTANT: [
     "DASHBOARD",
