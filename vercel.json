@@ -2,7 +2,7 @@
   "crons": [
     {
       "path": "/api/v1/cron/expire-bookings",
-      "schedule": "*/15 * * * *"
+      "schedule": "0 2 * * *"
     }
   ]
 }
