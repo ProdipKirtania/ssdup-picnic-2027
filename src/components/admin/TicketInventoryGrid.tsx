@@ -11,6 +11,7 @@ import {
   Lock,
   QrCode,
   RefreshCw,
+  RotateCcw,
   Search,
   Slash,
   UserPlus,
@@ -133,11 +134,13 @@ export function TicketInventoryGrid({
   initialData,
   canScanSell,
   canViewFinance,
+  isSuperAdmin = false,
   initialSelectedTicketCode = "",
 }: {
   initialData: InventoryGridOverview;
   canScanSell: boolean;
   canViewFinance: boolean;
+  isSuperAdmin?: boolean;
   initialSelectedTicketCode?: string;
 }) {
   const router = useRouter();
@@ -156,6 +159,11 @@ export function TicketInventoryGrid({
   );
   const [detailLoading, setDetailLoading] = useState(false);
   const [slotDetail, setSlotDetail] = useState<TicketSlotDetail | null>(null);
+  const [releaseOpen, setReleaseOpen] = useState(false);
+  const [releaseReason, setReleaseReason] = useState("");
+  const [releaseBusy, setReleaseBusy] = useState(false);
+  const [releaseError, setReleaseError] = useState<string | null>(null);
+  const [releaseBanner, setReleaseBanner] = useState<string | null>(null);
 
   const fetchInventory = useCallback(async () => {
     setRefreshing(true);
@@ -181,6 +189,9 @@ export function TicketInventoryGrid({
   const loadSlotDetail = useCallback(async (ticketCode: string) => {
     setSelectedCode(ticketCode);
     setSlotDetail(null);
+    setReleaseOpen(false);
+    setReleaseReason("");
+    setReleaseError(null);
     setDetailLoading(true);
     try {
       const res = await fetch(
@@ -195,6 +206,48 @@ export function TicketInventoryGrid({
       setDetailLoading(false);
     }
   }, []);
+
+  async function handleConfirmRelease(e: React.FormEvent) {
+    e.preventDefault();
+    if (!selectedCode || releaseBusy) return;
+    const cleanReason = releaseReason.trim();
+    if (cleanReason.length < 3) {
+      setReleaseError("রিলিজের কারণ কমপক্ষে ৩ অক্ষরের হতে হবে।");
+      return;
+    }
+
+    setReleaseBusy(true);
+    setReleaseError(null);
+    try {
+      const res = await fetch(
+        `/api/v1/admin/tickets/inventory/${encodeURIComponent(selectedCode)}/release`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ reason: cleanReason }),
+        }
+      );
+      const json = await res.json().catch(() => null);
+      if (!res.ok) {
+        setReleaseError(json?.message_bn || "টিকিট রিলিজ করা যায়নি।");
+        return;
+      }
+      setReleaseBanner(
+        `${selectedCode} সফলভাবে রিলিজ হয়ে পুনরায় খালি (AVAILABLE) হয়েছে।${
+          json?.preserved_payment_count > 0
+            ? ` (সংশ্লিষ্ট ${toBengaliDigits(json.preserved_payment_count)}টি পেমেন্ট রেকর্ড অক্ষত রয়েছে)`
+            : ""
+        }`
+      );
+      setReleaseOpen(false);
+      setReleaseReason("");
+      await Promise.all([fetchInventory(), loadSlotDetail(selectedCode)]);
+    } catch {
+      setReleaseError("নেটওয়ার্ক ত্রুটি হয়েছে। আবার চেষ্টা করুন।");
+    } finally {
+      setReleaseBusy(false);
+    }
+  }
 
   useEffect(() => {
     if (initialSelectedTicketCode) {
@@ -439,6 +492,18 @@ export function TicketInventoryGrid({
           {error}
         </div>
       )}
+      {releaseBanner && (
+        <div className="flex items-center justify-between gap-2 rounded-xl border border-emerald-300 bg-emerald-50 p-3 text-xs font-bold text-emerald-900">
+          <span>{releaseBanner}</span>
+          <button
+            type="button"
+            onClick={() => setReleaseBanner(null)}
+            className="rounded-lg px-2 py-0.5 text-emerald-800 hover:bg-emerald-100"
+          >
+            ✕
+          </button>
+        </div>
+      )}
 
       {/* 500-Ticket Bus-Seat-Style Visual Grid */}
       {filteredItems.length === 0 ? (
@@ -619,6 +684,97 @@ export function TicketInventoryGrid({
                     <span>এই টিকিট বিক্রি করুন (Paperbook)</span>
                   </Link>
                 )}
+
+                {isSuperAdmin &&
+                  slotDetail.slot.inventory_status === "RESERVED" &&
+                  slotDetail.slot.payment_status !== "PAID" &&
+                  slotDetail.slot.payment_status !== "FREE" && (
+                    <div className="rounded-xl border border-red-200 bg-red-50/40 p-3 space-y-2.5">
+                      {!releaseOpen ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setReleaseOpen(true);
+                            setReleaseError(null);
+                          }}
+                          className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border border-red-300 bg-white px-4 text-xs font-bold text-[#B91C1C] hover:bg-red-50"
+                        >
+                          <RotateCcw className="h-4 w-4" />
+                          <span>Release Ticket (টিকিট রিলিজ করে খালি করুন)</span>
+                        </button>
+                      ) : (
+                        <form onSubmit={handleConfirmRelease} className="space-y-2.5">
+                          <p className="text-xs font-bold text-[#B91C1C]">
+                            নিশ্চিতকরণ: টিকিট রিলিজ (Super Admin)
+                          </p>
+                          <div className="rounded-lg bg-white p-2.5 text-[11px] text-slate-700 border border-red-200 space-y-0.5">
+                            <p>
+                              <strong>Ticket ID:</strong> {slotDetail.slot.ticket_code}
+                            </p>
+                            <p>
+                              <strong>বর্তমান অবস্থা:</strong>{" "}
+                              {slotDetail.slot.booking_status
+                                ? getBookingStatusLabelBn(slotDetail.slot.booking_status)
+                                : slotDetail.slot.inventory_status}
+                            </p>
+                            <p>
+                              <strong>অর্ডার / ফ্যামিলি:</strong>{" "}
+                              {slotDetail.slot.tracking_code || "—"}
+                            </p>
+                            <p>
+                              <strong>পেমেন্ট অবস্থা:</strong>{" "}
+                              {slotDetail.slot.payment_status
+                                ? getPaymentStatusLabelBn(slotDetail.slot.payment_status as PaymentStatus)
+                                : "অপরিশোধিত"}
+                            </p>
+                          </div>
+                          <p className="text-[11px] text-slate-600">
+                            টিকিটটি সাথে সাথে অনলাইন ও পেপারবুকের জন্য খালি (AVAILABLE) হবে। পূর্বের পেমেন্ট বা ইতিহাস মুছে ফেলা হবে না।
+                          </p>
+                          <div>
+                            <label className="mb-1 block text-xs font-bold text-slate-800">
+                              রিলিজ করার কারণ (বাধ্যতামূলক) *
+                            </label>
+                            <textarea
+                              rows={2}
+                              required
+                              minLength={3}
+                              value={releaseReason}
+                              onChange={(e) => setReleaseReason(e.target.value)}
+                              placeholder="যেমন: ভুল বুকিং বাতিল / অংশগ্রহণকারীর অনুরোধে সিট ছাড়া হলো"
+                              className="w-full rounded-xl border border-red-300 bg-white p-2.5 text-xs"
+                            />
+                          </div>
+                          {releaseError && (
+                            <p className="text-xs font-bold text-red-700">
+                              {releaseError}
+                            </p>
+                          )}
+                          <div className="flex flex-wrap gap-2">
+                            <button
+                              type="submit"
+                              disabled={releaseBusy}
+                              className="inline-flex min-h-[42px] flex-1 items-center justify-center gap-1.5 rounded-xl bg-[#B91C1C] px-4 text-xs font-bold text-white hover:bg-[#991B1B] disabled:opacity-60"
+                            >
+                              {releaseBusy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                              <span>রিলিজ নিশ্চিত করুন</span>
+                            </button>
+                            <button
+                              type="button"
+                              disabled={releaseBusy}
+                              onClick={() => {
+                                setReleaseOpen(false);
+                                setReleaseError(null);
+                              }}
+                              className="min-h-[42px] rounded-xl border border-slate-300 bg-white px-4 text-xs font-bold text-slate-700"
+                            >
+                              বাতিল
+                            </button>
+                          </div>
+                        </form>
+                      )}
+                    </div>
+                  )}
 
                 {slotDetail.lifecycle_logs.length > 0 && (
                   <div>

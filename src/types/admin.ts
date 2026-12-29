@@ -178,6 +178,8 @@ export interface AdminPaymentRecord {
   receiving_account_snapshot?: string;
   receiving_holder_snapshot?: string;
   overdue_flagged?: boolean;
+  needs_reconciliation?: boolean;
+  reconciliation_note?: string;
   notes?: string | null;
   created_at: string;
 }

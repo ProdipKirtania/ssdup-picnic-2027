@@ -1081,6 +1081,13 @@ export function FinanceManager({
                           রেফারেন্স: {pm.payment_reference}
                         </p>
                       )}
+                      {pm.needs_reconciliation && (
+                        <div className="mt-1.5 rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1.5 text-[11px] font-bold text-amber-950">
+                          ⚠ ম্যানুয়াল রিকনসিলিয়েশন প্রয়োজন:{" "}
+                          {pm.reconciliation_note ||
+                            "টিকিট রিলিজ করা বুকিংয়ের সাথে সম্পৃক্ত পেমেন্ট।"}
+                        </div>
+                      )}
                     </div>
                     <div className="text-right">
                       <p className="text-base font-bold text-[#B91C1C]">

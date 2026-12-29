@@ -245,6 +245,8 @@ interface MockPayment {
   payment_method_id?: string | null;
   receiving_account_snapshot?: string;
   receiving_holder_snapshot?: string;
+  needs_reconciliation?: boolean;
+  reconciliation_note?: string;
   notes?: string | null;
   created_at: string;
 }
@@ -1309,6 +1311,14 @@ export function sweepExpiredMockReservations(
       releasedCount++;
 
       if (prevParticipantId) {
+        const releasedPart = state.participants.find(
+          (pt) => pt.id === prevParticipantId
+        );
+        if (releasedPart) {
+          releasedPart.legacy_ticket_serial =
+            releasedPart.legacy_ticket_serial ?? releasedPart.ticket_serial;
+          releasedPart.ticket_code = null;
+        }
         for (const t of state.tickets) {
           if (t.participant_id === prevParticipantId) {
             t.status = "REVOKED";
@@ -1319,6 +1329,7 @@ export function sweepExpiredMockReservations(
         for (const q of state.qrTokens) {
           if (q.participant_id === prevParticipantId) {
             q.status = "REVOKED";
+            q.token_hash = `RETIRED:${q.id}`;
             q.revoked_at = nowIso;
           }
         }
@@ -1793,24 +1804,35 @@ function recalculateRegistrationTotals(
     (p) => p.status === "PENDING_VERIFICATION"
   );
 
+  const isCancelledBooking =
+    reg.registration_status === "REJECTED" || reg.booking_status === "CANCELLED";
+
   if (reg.total_amount === 0) {
     reg.payment_status = "FREE";
-    if (reg.registration_status === "PENDING") {
+    if (!isCancelledBooking && reg.registration_status === "PENDING") {
       reg.registration_status = "CONFIRMED";
     }
-    reg.booking_status = "CONFIRMED";
+    if (!isCancelledBooking) {
+      reg.booking_status = "CONFIRMED";
+    }
   } else if (verifiedPaid >= reg.total_amount) {
     reg.payment_status = "PAID";
-    if (reg.registration_status === "PENDING") {
+    if (!isCancelledBooking && reg.registration_status === "PENDING") {
       reg.registration_status = "CONFIRMED";
     }
-    reg.booking_status = "CONFIRMED";
+    if (!isCancelledBooking) {
+      reg.booking_status = "CONFIRMED";
+    }
   } else if (hasPendingVerification) {
     reg.payment_status = verifiedPaid > 0 ? "PARTIAL" : "PENDING_VERIFICATION";
-    reg.booking_status = "PENDING_VERIFICATION";
+    if (!isCancelledBooking) {
+      reg.booking_status = "PENDING_VERIFICATION";
+    }
   } else if (verifiedPaid > 0) {
     reg.payment_status = "PARTIAL";
-    reg.booking_status = "BOOKED";
+    if (!isCancelledBooking) {
+      reg.booking_status = "BOOKED";
+    }
   } else if (
     regPayments.some((p) => p.status === "REJECTED") &&
     !regPayments.some(
@@ -1818,7 +1840,9 @@ function recalculateRegistrationTotals(
     )
   ) {
     reg.payment_status = "REJECTED";
-    reg.booking_status = "BOOKED";
+    if (!isCancelledBooking) {
+      reg.booking_status = "BOOKED";
+    }
   } else if (
     regPayments.some((p) => p.status === "REFUNDED") &&
     verifiedPaid === 0
@@ -1827,7 +1851,9 @@ function recalculateRegistrationTotals(
     reg.booking_status = "CANCELLED";
   } else {
     reg.payment_status = "UNPAID";
-    reg.booking_status = "BOOKED";
+    if (!isCancelledBooking) {
+      reg.booking_status = "BOOKED";
+    }
   }
 }
 
@@ -3142,6 +3168,8 @@ function buildMockEnrichedPaymentRecord(
     receiving_account_snapshot: p.receiving_account_snapshot ?? "",
     receiving_holder_snapshot: p.receiving_holder_snapshot ?? "",
     overdue_flagged: isPaymentOverdue(p, reg),
+    needs_reconciliation: Boolean(p.needs_reconciliation),
+    reconciliation_note: p.reconciliation_note || "",
     notes: p.notes,
     created_at: p.created_at,
   };
@@ -3963,9 +3991,21 @@ export function verifyMockPayment(
   });
 
   const reg = state.registrations.find((r) => r.id === payment.registration_id);
+  const wasReleasedOrCancelled = Boolean(
+    reg &&
+      (reg.booking_status === "CANCELLED" ||
+        reg.booking_status === "EXPIRED" ||
+        reg.registration_status === "REJECTED" ||
+        reg.registration_status === "VOID")
+  );
   if (reg) {
     recalculateRegistrationTotals(state, reg);
-    if (
+    if (decision === "VERIFIED" && wasReleasedOrCancelled) {
+      // Section 4 Payment Safety: NEVER silently issue/sell a ticket on a released booking
+      payment.needs_reconciliation = true;
+      payment.reconciliation_note =
+        "রিলিজ/বাতিল হওয়া বুকিংয়ের বিপরীতে পেমেন্ট যাচাই হয়েছে — স্বয়ংক্রিয়ভাবে কোনো টিকিট ইস্যু হয়নি; ম্যানুয়াল রিফান্ড বা সমন্বয় প্রয়োজন।";
+    } else if (
       decision === "VERIFIED" &&
       (reg.registration_status === "CONFIRMED" ||
         reg.payment_status === "PAID" ||
@@ -3986,13 +4026,16 @@ export function verifyMockPayment(
   appendAudit(
     state,
     { type: actor.role, id: actor.id, name: actor.name_bn },
-    `PAYMENT_${decision}`,
+    decision === "VERIFIED" && wasReleasedOrCancelled
+      ? "PAYMENT_VERIFIED_RECONCILIATION_REQUIRED"
+      : `PAYMENT_${decision}`,
     "payments",
     payment.id,
     {
       module: "FINANCE",
       previous_status: prevStatus,
       new_status: decision,
+      needs_reconciliation: decision === "VERIFIED" && wasReleasedOrCancelled,
       trx_id: payment.trx_id,
       amount: payment.amount,
       decision,
@@ -4002,19 +4045,32 @@ export function verifyMockPayment(
     }
   );
 
-  dispatchMockNotification(state, {
-    event_type: decision === "VERIFIED" ? "PAYMENT_APPROVED" : "PAYMENT_REJECTED",
-    title_bn: decision === "VERIFIED" ? "পেমেন্ট অনুমোদিত" : "পেমেন্ট প্রত্যাখ্যাত",
-    message_bn: `${linkedTicketCodes[0] || "টিকিট"}-এর ৳${payment.amount} পেমেন্ট ${
-      decision === "VERIFIED" ? "অনুমোদন করেছেন" : "বাতিল করেছেন"
-    } ${actor.name_bn}।`,
-    related_ticket_code: linkedTicketCodes[0] ?? null,
-    related_registration_id: payment.registration_id,
-    related_payment_id: payment.id,
-    target_url: `/admin/inventory?ticket=${encodeURIComponent(linkedTicketCodes[0] || "")}`,
-    event_key: `pay-decided:${payment.id}:${decision}:${now}`,
-    audience: "FINANCE",
-  });
+  if (decision === "VERIFIED" && wasReleasedOrCancelled) {
+    dispatchMockNotification(state, {
+      event_type: "PAYMENT_APPROVED",
+      title_bn: "রিলিজ হওয়া বুকিংয়ে পেমেন্ট যাচাই — রিকনসিলিয়েশন প্রয়োজন",
+      message_bn: `৳${payment.amount} পেমেন্ট যাচাই হয়েছে, তবে টিকিট আগেই রিলিজ থাকায় নতুন টিকিট ইস্যু হয়নি।`,
+      related_registration_id: payment.registration_id,
+      related_payment_id: payment.id,
+      target_url: "/admin/finance?tab=verify",
+      event_key: `pay-recon:${payment.id}`,
+      audience: "BOTH",
+    });
+  } else {
+    dispatchMockNotification(state, {
+      event_type: decision === "VERIFIED" ? "PAYMENT_APPROVED" : "PAYMENT_REJECTED",
+      title_bn: decision === "VERIFIED" ? "পেমেন্ট অনুমোদিত" : "পেমেন্ট প্রত্যাখ্যাত",
+      message_bn: `${linkedTicketCodes[0] || "টিকিট"}-এর ৳${payment.amount} পেমেন্ট ${
+        decision === "VERIFIED" ? "অনুমোদন করেছেন" : "বাতিল করেছেন"
+      } ${actor.name_bn}।`,
+      related_ticket_code: linkedTicketCodes[0] ?? null,
+      related_registration_id: payment.registration_id,
+      related_payment_id: payment.id,
+      target_url: `/admin/inventory?ticket=${encodeURIComponent(linkedTicketCodes[0] || "")}`,
+      event_key: `pay-decided:${payment.id}:${decision}:${now}`,
+      audience: "FINANCE",
+    });
+  }
 
   saveState(state);
   emitAdminRealtimePulse({
@@ -8958,6 +9014,221 @@ export function getMockTicketSlotDetail(
     lifecycle_logs: state.ticketLifecycleLogs.filter(
       (l) => l.ticket_code === slot.ticket_code
     ),
+  };
+}
+
+export function releaseMockTicketSlot(
+  actor: AdminSessionUser,
+  rawTicketCode: string,
+  reason: string
+): {
+  released: boolean;
+  ticket_code: string;
+  previous_status: TicketInventoryStatus;
+  new_status: TicketInventoryStatus;
+  tracking_code: string | null;
+  preserved_payment_count: number;
+} {
+  if (actor.role !== "SUPER_ADMIN") {
+    throw new MockStoreError(
+      "FORBIDDEN",
+      "টিকিট রিলিজ করার অনুমতি শুধুমাত্র সুপার অ্যাডমিনের রয়েছে।",
+      403
+    );
+  }
+  const cleanReason = reason.trim();
+  if (cleanReason.length < 3) {
+    throw new MockStoreError(
+      "VALIDATION_ERROR",
+      "টিকিট রিলিজ করার সুনির্দিষ্ট কারণ (কমপক্ষে ৩ অক্ষর) লিখুন।",
+      400
+    );
+  }
+
+  const state = loadState();
+  const cleanCode = normalizeTicketId(rawTicketCode);
+  const seq = Number.parseInt(normalizeDigits(rawTicketCode), 10);
+  const slot =
+    state.ticketInventory.find((t) => t.ticket_code === cleanCode) ||
+    (!Number.isNaN(seq)
+      ? state.ticketInventory.find((t) => t.ticket_seq === seq)
+      : undefined);
+
+  if (!slot) {
+    throw new MockStoreError("NOT_FOUND", "টিকিটটি খুঁজে পাওয়া যায়নি।", 404);
+  }
+  if (slot.inventory_status === "SOLD") {
+    throw new MockStoreError(
+      "TICKET_ALREADY_SOLD",
+      "বিক্রিত (SOLD) টিকিট রিলিজ করা যাবে না।",
+      409
+    );
+  }
+  if (slot.inventory_status === "AVAILABLE") {
+    throw new MockStoreError(
+      "TICKET_ALREADY_AVAILABLE",
+      "এই টিকিটটি ইতিমধ্যেই খালি (AVAILABLE) রয়েছে।",
+      409
+    );
+  }
+  if (slot.inventory_status !== "RESERVED") {
+    throw new MockStoreError(
+      "TICKET_NOT_RELEASABLE",
+      `বর্তমান অবস্থা (${slot.inventory_status}) রিলিজের জন্য উপযুক্ত নয়।`,
+      409
+    );
+  }
+
+  const reg = slot.registration_id
+    ? state.registrations.find((r) => r.id === slot.registration_id)
+    : undefined;
+  const fam = reg
+    ? state.families.find((f) => f.id === reg.family_id)
+    : undefined;
+
+  if (
+    reg &&
+    (reg.payment_status === "PAID" ||
+      reg.payment_status === "FREE" ||
+      reg.paid_amount > 0)
+  ) {
+    throw new MockStoreError(
+      "TICKET_ALREADY_PAID",
+      "পরিশোধিত (PAID) নিবন্ধনের টিকিট সরাসরি রিলিজ করা যাবে না।",
+      409
+    );
+  }
+
+  const prevStatus = slot.inventory_status;
+  const prevRegId = slot.registration_id;
+  const prevParticipantId = slot.participant_id;
+  const now = new Date().toISOString();
+
+  // Preserve historical participant & payment rows; clear unique active ticket bindings
+  if (prevParticipantId) {
+    const part = state.participants.find((p) => p.id === prevParticipantId);
+    if (part) {
+      part.legacy_ticket_serial = part.legacy_ticket_serial ?? part.ticket_serial;
+      part.ticket_code = null;
+    }
+    for (const t of state.tickets) {
+      if (t.participant_id === prevParticipantId) {
+        t.status = "REVOKED";
+        t.revoked_reason = `ADMIN_RELEASED: ${cleanReason}`;
+        t.revoked_at = now;
+      }
+    }
+    for (const q of state.qrTokens) {
+      if (q.participant_id === prevParticipantId) {
+        q.status = "REVOKED";
+        q.token_hash = `RETIRED:${q.id}`;
+        q.revoked_at = now;
+      }
+    }
+  }
+
+  // Return central inventory slot back to AVAILABLE, keeping original QR identity intact
+  slot.inventory_status = "AVAILABLE";
+  slot.sales_channel = null;
+  slot.registration_id = null;
+  slot.participant_id = null;
+  slot.reserved_at = null;
+  slot.reserved_until = null;
+  slot.sold_at = null;
+  slot.cancelled_at = null;
+  slot.cancel_reason = "";
+  slot.updated_at = now;
+
+  if (reg) {
+    const stillHoldsAny = state.ticketInventory.some(
+      (t) =>
+        t.registration_id === reg.id &&
+        (t.inventory_status === "RESERVED" || t.inventory_status === "SOLD")
+    );
+    if (!stillHoldsAny) {
+      reg.booking_status = "CANCELLED";
+      reg.registration_status = "REJECTED";
+      reg.void_reason = `ADMIN_RELEASED: ${cleanReason}`;
+    }
+  }
+
+  // Preserve payments untouched (never approve/reject/delete), only add reconciliation flag on pending rows
+  const relatedPayments = prevRegId
+    ? state.payments.filter((pm) => pm.registration_id === prevRegId)
+    : [];
+  for (const pm of relatedPayments) {
+    if (pm.status === "PENDING_VERIFICATION") {
+      pm.needs_reconciliation = true;
+      pm.reconciliation_note = `সম্পৃক্ত টিকিট (${slot.ticket_code}) সুপার অ্যাডমিন কর্তৃক রিলিজ করা হয়েছে: ${cleanReason}`;
+    }
+  }
+
+  state.ticketLifecycleLogs.unshift({
+    id: crypto.randomUUID(),
+    event_id: DEFAULT_EVENT.id,
+    ticket_id: slot.id,
+    ticket_code: slot.ticket_code,
+    previous_status: prevStatus,
+    new_status: "AVAILABLE",
+    actor_type: "SUPER_ADMIN",
+    actor_id: actor.id,
+    actor_name: actor.name_bn,
+    reason: `ADMIN_MANUAL_RELEASE: ${cleanReason}`,
+    metadata: {
+      previous_registration_id: prevRegId,
+      previous_participant_id: prevParticipantId,
+      tracking_code: fam?.tracking_code ?? null,
+      previous_payment_status: reg?.payment_status ?? null,
+      related_payment_ids: relatedPayments.map((pm) => pm.id),
+      release_reason: cleanReason,
+    },
+    created_at: now,
+  });
+
+  appendAudit(
+    state,
+    { type: "SUPER_ADMIN", id: actor.id, name: actor.name_bn },
+    "TICKET_RELEASED_BY_ADMIN",
+    "ticket_inventory",
+    slot.id,
+    {
+      module: "TICKET",
+      ticket_code: slot.ticket_code,
+      previous_status: prevStatus,
+      new_status: "AVAILABLE",
+      tracking_code: fam?.tracking_code ?? null,
+      previous_registration_id: prevRegId,
+      previous_payment_status: reg?.payment_status ?? null,
+      related_payment_ids: relatedPayments.map((pm) => pm.id),
+      reason: cleanReason,
+    }
+  );
+
+  dispatchMockNotification(state, {
+    event_type: "TICKET_CANCELLED",
+    title_bn: `টিকিট রিলিজ করা হয়েছে (${slot.ticket_code})`,
+    message_bn: `${slot.ticket_code} পুনরায় AVAILABLE হয়েছে (${actor.name_bn} — ${cleanReason})।`,
+    related_ticket_code: slot.ticket_code,
+    related_registration_id: prevRegId,
+    related_payment_id: relatedPayments[0]?.id ?? null,
+    target_url: `/admin/inventory?ticket=${encodeURIComponent(slot.ticket_code)}`,
+    event_key: `release:${slot.ticket_code}:${now}`,
+    audience: "BOTH",
+  });
+
+  saveState(state);
+  emitAdminRealtimePulse({
+    type: "INVENTORY_CHANGED",
+    ticket_code: slot.ticket_code,
+  });
+
+  return {
+    released: true,
+    ticket_code: slot.ticket_code,
+    previous_status: prevStatus,
+    new_status: "AVAILABLE",
+    tracking_code: fam?.tracking_code ?? null,
+    preserved_payment_count: relatedPayments.length,
   };
 }
 

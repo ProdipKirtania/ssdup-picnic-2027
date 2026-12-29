@@ -74,6 +74,7 @@ export default async function AdminInventoryPage({
           initialData={overview}
           canScanSell={canScanSell}
           canViewFinance={canFinance}
+          isSuperAdmin={isSuperAdmin(user)}
           initialSelectedTicketCode={sp?.ticket || ""}
         />
       </div>

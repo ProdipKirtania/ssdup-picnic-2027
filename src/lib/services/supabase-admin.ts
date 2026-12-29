@@ -1303,6 +1303,8 @@ export async function sbListPayments(
       rejection_reason: p.rejection_reason,
       verification_checklist: verifHistory[0]?.checklist_json ?? null,
       verification_history: verifHistory,
+      needs_reconciliation: Boolean(p.needs_reconciliation),
+      reconciliation_note: p.reconciliation_note || "",
       notes: p.notes,
       created_at: p.created_at,
     };

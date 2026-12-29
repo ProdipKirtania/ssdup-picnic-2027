@@ -16,6 +16,7 @@ import {
   recordMockPrintBatch,
   recordMockTicketReprint,
   regenerateMockParticipantQrToken,
+  releaseMockTicketSlot,
   revokeMockParticipantTicket,
   scanMockTicketInventory,
   sweepExpiredMockReservationsPublic,
@@ -533,6 +534,78 @@ export async function getTicketSlotDetail(
     },
     payments: (payRes.data || []) as TicketSlotDetail["payments"],
     lifecycle_logs: (logsRes.data || []) as TicketSlotDetail["lifecycle_logs"],
+  };
+}
+
+export async function releaseTicketSlot(
+  actor: AdminSessionUser,
+  rawTicketCode: string,
+  reason: string
+) {
+  const supabase = getSupabaseServerClient();
+  if (!supabase) {
+    return releaseMockTicketSlot(actor, rawTicketCode, reason);
+  }
+
+  const eventId = await getActiveEventIdFromSupabase(supabase);
+  const { data, error } = await supabase.rpc("admin_release_ticket_slot", {
+    p_event_id: eventId,
+    p_ticket_code: normalizeTicketId(rawTicketCode),
+    p_reason: reason.trim(),
+    p_actor_id: actor.id,
+    p_actor_name: actor.name_bn,
+  });
+
+  if (error) {
+    const msg = String(error.message || "");
+    if (msg.includes("RELEASE_REASON_REQUIRED")) {
+      throw new MockStoreError(
+        "VALIDATION_ERROR",
+        "টিকিট রিলিজ করার সুনির্দিষ্ট কারণ (কমপক্ষে ৩ অক্ষর) লিখুন।",
+        400
+      );
+    }
+    if (msg.includes("TICKET_NOT_FOUND")) {
+      throw new MockStoreError("NOT_FOUND", "টিকিটটি খুঁজে পাওয়া যায়নি।", 404);
+    }
+    if (msg.includes("TICKET_ALREADY_SOLD")) {
+      throw new MockStoreError(
+        "TICKET_ALREADY_SOLD",
+        "বিক্রিত (SOLD) টিকিট রিলিজ করা যাবে না।",
+        409
+      );
+    }
+    if (msg.includes("TICKET_ALREADY_AVAILABLE")) {
+      throw new MockStoreError(
+        "TICKET_ALREADY_AVAILABLE",
+        "এই টিকিটটি ইতিমধ্যেই খালি (AVAILABLE) রয়েছে।",
+        409
+      );
+    }
+    if (msg.includes("TICKET_ALREADY_PAID")) {
+      throw new MockStoreError(
+        "TICKET_ALREADY_PAID",
+        "পরিশোধিত (PAID) নিবন্ধনের টিকিট সরাসরি রিলিজ করা যাবে না।",
+        409
+      );
+    }
+    if (msg.includes("TICKET_NOT_RELEASABLE")) {
+      throw new MockStoreError(
+        "TICKET_NOT_RELEASABLE",
+        "টিকিটের বর্তমান অবস্থা রিলিজের জন্য উপযুক্ত নয়।",
+        409
+      );
+    }
+    throw error;
+  }
+
+  return data as {
+    released: boolean;
+    ticket_code: string;
+    previous_status: string;
+    new_status: string;
+    tracking_code: string | null;
+    preserved_payment_count: number;
   };
 }
 
