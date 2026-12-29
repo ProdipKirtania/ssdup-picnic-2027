@@ -84,9 +84,9 @@ SELECT e.id, v.code, v.label_bn, v.age_range_note_bn, v.min_age, v.max_age, v.fe
 FROM events e
 CROSS JOIN (
   VALUES
-    ('UNDER_3', 'অনূর্ধ্ব ৩', '০ থেকে ৩ বছর পর্যন্ত', 0, 3, 0, TRUE, 1),
+    ('UNDER_3', '০–৩ বছর', 'অনূর্ধ্ব ৩ বছর (০–৩)', 0, 3, 0, TRUE, 1),
     ('AGE_4_8', '৪–৮ বছর', '৪ থেকে ৮ বছর পর্যন্ত', 4, 8, 1000, FALSE, 2),
-    ('AGE_8_PLUS', '৮+', '৯ বছর ও তদূর্ধ্ব', 9, NULL::INTEGER, 1500, FALSE, 3)
+    ('AGE_8_PLUS', '৯+ বছর', '৯ বছর ও তদূর্ধ্ব', 9, NULL::INTEGER, 1500, FALSE, 3)
 ) AS v(code, label_bn, age_range_note_bn, min_age, max_age, fee_amount, is_free, sort_order)
 WHERE e.slug = 'ananda-bhromon-2027'
 ON CONFLICT (event_id, code) DO NOTHING;

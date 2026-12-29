@@ -129,7 +129,7 @@ export const DEFAULT_SETTINGS: PublicEventSettings = {
     },
     {
       q_bn: "টিকিট ফি কত এবং কীভাবে পরিশোধ করবো?",
-      a_bn: "অনূর্ধ্ব ৩ বছর ফ্রি, ৪–৮ বছর ৳১,০০০ এবং ৮+ বছর ৳১,৫০০। বিকাশ PRA নম্বরে পেমেন্ট করে ট্রানজেকশন আইডি (TrxID) দিয়ে নিবন্ধন সম্পন্ন করা যাবে অথবা বুথে নগদ পরিশোধ করা যাবে।",
+      a_bn: "০–৩ বছর ফ্রি, ৪–৮ বছর ৳১,০০০ এবং ৯+ বছর ৳১,৫০০। বিকাশ PRA নম্বরে পেমেন্ট করে ট্রানজেকশন আইডি (TrxID) দিয়ে নিবন্ধন সম্পন্ন করা যাবে অথবা বুথে নগদ পরিশোধ করা যাবে।",
     },
     {
       q_bn: "নিবন্ধনের পর টিকিট বা ট্র্যাকিং কোড কীভাবে পাবো?",
@@ -175,8 +175,8 @@ export const DEFAULT_SETTINGS: PublicEventSettings = {
 export const DEFAULT_FEE_TIERS: FeeTier[] = [
   {
     code: "UNDER_3",
-    label_bn: "অনূর্ধ্ব ৩",
-    age_range_note_bn: "০ থেকে ৩ বছর পর্যন্ত",
+    label_bn: "০–৩ বছর",
+    age_range_note_bn: "অনূর্ধ্ব ৩ বছর (০–৩)",
     min_age: 0,
     max_age: 3,
     fee_amount: 0,
@@ -195,7 +195,7 @@ export const DEFAULT_FEE_TIERS: FeeTier[] = [
   },
   {
     code: "AGE_8_PLUS",
-    label_bn: "৮+",
+    label_bn: "৯+ বছর",
     age_range_note_bn: "৯ বছর ও তদূর্ধ্ব",
     min_age: 9,
     max_age: null,

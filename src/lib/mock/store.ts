@@ -1601,23 +1601,41 @@ export function registerMockFamily(
     const participants: RegisteredParticipantSummary[] = state.participants
       .filter((p) => p.registration_id === existingReg.id)
       .sort((a, b) => a.member_order - b.member_order)
-      .map((p) => ({
-        id: p.id,
-        name: p.name,
-        age: p.age,
-        age_category_code: p.age_category_code,
-        age_category_label_bn: p.age_category_label_bn,
-        fee_snapshot: p.fee_snapshot,
-        food_preference: p.food_preference,
-        tshirt_size: p.tshirt_size,
-        ticket_serial: p.ticket_serial,
-      }));
+      .map((p) => {
+        const slot = state.ticketInventory.find(
+          (t) => t.participant_id === p.id
+        );
+        const qr = state.qrTokens.find(
+          (q) => q.participant_id === p.id && q.status === "ACTIVE"
+        );
+        return {
+          id: p.id,
+          name: p.name,
+          age: p.age,
+          age_category_code: p.age_category_code,
+          age_category_label_bn: p.age_category_label_bn,
+          fee_snapshot: p.fee_snapshot,
+          food_preference: p.food_preference,
+          tshirt_size: p.tshirt_size,
+          ticket_serial: slot?.ticket_seq ?? p.ticket_serial,
+          ticket_code: (slot?.ticket_code ?? p.ticket_code) || undefined,
+          ticket_inventory_status: slot?.inventory_status,
+          reserved_until: slot?.reserved_until ?? null,
+          qr_token: qr?.token ?? null,
+          is_paper_book: false,
+          photo_url: null,
+          photo_status: p.photo_status ?? "NONE",
+        };
+      });
 
     return {
       idempotent_replay: true,
       tracking_code: family.tracking_code,
       family_id: family.id,
       registration_id: existingReg.id,
+      building_id: family.building_id,
+      building_name_bn: resolveFamilyBuildingDisplay(state, family),
+      custom_building_name: family.custom_building_name,
       registration_status: existingReg.registration_status,
       payment_status: existingReg.payment_status,
       total_amount: existingReg.total_amount,
@@ -5001,7 +5019,10 @@ function resolveBuildingInput(
 ): { building_id: string | null; custom_building_name: string } {
   const trimmedId = buildingId?.trim() || "";
   if (!trimmedId) {
-    return { building_id: null, custom_building_name: "" };
+    return {
+      building_id: null,
+      custom_building_name: customBuildingName.trim(),
+    };
   }
 
   const building = state.buildings.find((b) => b.id === trimmedId);

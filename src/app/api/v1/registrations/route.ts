@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { resolveAgeCategory } from "@/lib/fee";
 import { MockStoreError } from "@/lib/mock/store";
 import { checkRateLimit } from "@/lib/rate-limit";
 import {
@@ -58,7 +59,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // Server-side age boundary guard: if age is 3 or 8 and boundaries not approved, ensure valid tier code was explicitly selected
+    // Server-side age & fee tier boundary guard (0-3, 4-8, 9+ approved)
     const validCodes = new Set(eventSummary.fee_structures.map((f) => f.code));
     for (const member of parsed.data.members) {
       if (!validCodes.has(member.age_category_code)) {
@@ -66,6 +67,23 @@ export async function POST(req: NextRequest) {
           {
             error: "INVALID_AGE_CATEGORY",
             message_bn: `${member.name}-এর জন্য সঠিক বয়স ক্যাটাগরি নির্বাচন করুন।`,
+          },
+          { status: 400 }
+        );
+      }
+      const ageRes = resolveAgeCategory(
+        member.age,
+        eventSummary.fee_structures,
+        true
+      );
+      if (
+        !ageRes.matchedTier ||
+        ageRes.matchedTier.code !== member.age_category_code
+      ) {
+        return NextResponse.json(
+          {
+            error: "AGE_CATEGORY_MISMATCH",
+            message_bn: `${member.name}-এর প্রদত্ত বয়স (${member.age} বছর) ও নির্বাচিত ফি ক্যাটাগরি সামঞ্জস্যপূর্ণ নয়।`,
           },
           { status: 400 }
         );

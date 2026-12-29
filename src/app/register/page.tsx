@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { ArrowLeft } from "lucide-react";
+import { ArrowLeft, CalendarDays, MapPin, Ticket } from "lucide-react";
 import { RegistrationForm } from "@/components/RegistrationForm";
 import { SiteFooter } from "@/components/SiteFooter";
 import { SiteHeader } from "@/components/SiteHeader";
@@ -19,7 +19,7 @@ export default async function RegisterPage() {
   const { event, settings, fee_structures, stats } = summary;
 
   return (
-    <div className="min-h-screen bg-[#FFFDF7] text-slate-900">
+    <div className="min-h-screen bg-[#FFF8E9] text-[#26352D]">
       <SiteHeader
         logoSrc={logoSrc}
         organizerName={event.organizer_bn}
@@ -28,26 +28,36 @@ export default async function RegisterPage() {
       />
 
       <main className="mx-auto max-w-2xl px-4 py-6 sm:px-6 sm:py-8">
-        <div className="mb-5">
+        <div className="mb-5 rounded-2xl border border-[#286B50]/20 bg-white p-4 shadow-xs sm:p-5">
           <Link
             href="/"
-            className="inline-flex min-h-[44px] items-center gap-1.5 text-sm font-semibold text-[#1E3A8A] hover:underline"
+            className="inline-flex min-h-[40px] items-center gap-1.5 text-sm font-bold text-[#286B50] hover:underline"
           >
             <ArrowLeft className="h-4 w-4" />
             <span>মূল পাতায় ফিরে যান</span>
           </Link>
 
-          <h1 className="mt-2 text-2xl font-bold text-[#1E3A8A]">
-            পারিবারিক ও ব্যক্তিগত নিবন্ধন ফর্ম
+          <h1 className="mt-2 text-2xl font-bold text-[#286B50] sm:text-3xl">
+            পিকনিক নিবন্ধন ফর্ম
           </h1>
-          <p className="mt-1 text-sm text-slate-600">
-            {event.event_date_bn} • {event.venue_bn}
-          </p>
-          <p className="mt-1 text-xs font-medium text-[#D97706]">
-            অবশিষ্ট টিকিট:{" "}
-            {toBengaliDigits(stats.remaining_online_serials)} / ৫০০ টি
-            (SSDUP-0001 – SSDUP-0500)
-          </p>
+          <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs font-medium text-slate-600 sm:text-sm">
+            <span className="inline-flex items-center gap-1">
+              <CalendarDays className="h-4 w-4 text-[#B27B12]" />
+              {event.event_date_bn}
+            </span>
+            <span className="inline-flex items-center gap-1">
+              <MapPin className="h-4 w-4 text-[#286B50]" />
+              {event.venue_bn}
+            </span>
+          </div>
+
+          <div className="mt-3 inline-flex items-center gap-1.5 rounded-full bg-[#DFF0E3] px-3 py-1 text-xs font-bold text-[#286B50]">
+            <Ticket className="h-3.5 w-3.5" />
+            <span>
+              অবশিষ্ট টিকিট: {toBengaliDigits(stats.remaining_online_serials)} / ৫০০ টি
+              (SSDUP-0001 – SSDUP-0500)
+            </span>
+          </div>
         </div>
 
         <RegistrationForm

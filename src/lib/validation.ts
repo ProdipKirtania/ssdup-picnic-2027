@@ -121,13 +121,24 @@ export const registrationPaymentSchema = z
     }
   });
 
+export const onlineRegistrationMemberSchema = registrationMemberSchema.extend({
+  age: z
+    .number({
+      required_error: "অংশগ্রহণকারীর বয়স (বছর) লিখুন",
+      invalid_type_error: "সঠিক পূর্ণসংখ্যায় বয়স লিখুন",
+    })
+    .int("বয়স পূর্ণসংখ্যায় হতে হবে")
+    .min(0, "বয়স ০ বা তার বেশি হতে হবে")
+    .max(120, "সঠিক বয়স লিখুন (০–১২০)"),
+});
+
 export const registrationSubmitSchema = z.object({
   event_slug: z.string().trim().optional().default("ananda-bhromon-2027"),
   client_request_id: z.string().trim().min(8, "Invalid request ID").max(120),
   building_id: z.string().trim().nullable().optional().default(null),
   custom_building_name: z.string().trim().max(120).optional().default(""),
   members: z
-    .array(registrationMemberSchema)
+    .array(onlineRegistrationMemberSchema)
     .min(1, "কমপক্ষে একজন অংশগ্রহণকারীর তথ্য দিন")
     .max(20, "একবারে সর্বোচ্চ ২০ জন সদস্য নিবন্ধন করা যাবে"),
   payment: registrationPaymentSchema,
