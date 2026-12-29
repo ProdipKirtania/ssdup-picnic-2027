@@ -578,6 +578,42 @@ export async function recordPrintBatch(
   return data as PrintBatchRecord;
 }
 
+export async function syncUnassignedSlotQrTokens(
+  supabase: NonNullable<ReturnType<typeof getSupabaseServerClient>>,
+  eventId: string
+): Promise<void> {
+  const { data: missing, error } = await supabase
+    .from("ticket_inventory")
+    .select("id, event_id, ticket_seq, ticket_code, qr_key_version, qr_token_value")
+    .eq("event_id", eventId)
+    .eq("inventory_status", "AVAILABLE")
+    .is("qr_token_value", null)
+    .limit(500);
+
+  // Gracefully ignore if migration 021 (qr_token_value) hasn't been applied yet
+  if (error || !missing || missing.length === 0) return;
+
+  const updates = missing.map((row) => {
+    const token = deriveUnifiedSlotQrToken(
+      eventId,
+      row.ticket_code,
+      row.qr_key_version ?? 1
+    );
+    return {
+      id: row.id,
+      event_id: row.event_id,
+      ticket_seq: row.ticket_seq,
+      ticket_code: row.ticket_code,
+      qr_token_value: token,
+      qr_token_hash: hashToken(token),
+    };
+  });
+
+  await supabase
+    .from("ticket_inventory")
+    .upsert(updates, { onConflict: "id" });
+}
+
 export async function listQrStickers(filters?: {
   seqFrom?: number;
   seqTo?: number;
@@ -590,6 +626,7 @@ export async function listQrStickers(filters?: {
 
   const eventId = await getActiveEventIdFromSupabase(supabase);
   await supabase.rpc("sweep_expired_ticket_reservations", { p_event_id: eventId });
+  await syncUnassignedSlotQrTokens(supabase, eventId);
 
   let q = supabase
     .from("ticket_inventory")
@@ -627,6 +664,7 @@ export async function listQrStickers(filters?: {
     const existingToken = inv.participant_id ? qrMap.get(inv.participant_id) : undefined;
     const qrToken =
       existingToken ||
+      inv.qr_token_value ||
       deriveUnifiedSlotQrToken(eventId, inv.ticket_code, inv.qr_key_version ?? 1);
 
     return {

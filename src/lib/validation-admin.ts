@@ -92,6 +92,21 @@ export const assistedRegistrationSchema = z
         .transform((val) =>
           val ? normalizeDigits(val).trim().toUpperCase() : ""
         ),
+      payment_date: z.string().trim().max(20).optional().default(""),
+      payment_reference: z.string().trim().max(120).optional().default(""),
+      screenshot_url: z
+        .string()
+        .trim()
+        .max(500)
+        .nullable()
+        .optional()
+        .refine(
+          (val) =>
+            !val ||
+            val.startsWith("/api/v1/payments/screenshots/") ||
+            val.startsWith("https://"),
+          { message: "অবৈধ স্ক্রিনশট URL।" }
+        ),
       notes: z.string().trim().max(250).optional().default(""),
     }),
   })
@@ -145,10 +160,20 @@ export const assistedRegistrationSchema = z
     }
   });
 
+export const paymentVerificationChecklistSchema = z.object({
+  trx_matched: z.boolean(),
+  sender_checked: z.boolean(),
+  receiver_verified: z.boolean(),
+  amount_matched: z.boolean(),
+  not_previously_used: z.boolean(),
+  successfully_received: z.boolean(),
+});
+
 export const verifyPaymentSchema = z
   .object({
     decision: z.enum(["VERIFIED", "REJECTED"]),
     reason: z.string().trim().max(250).optional().default(""),
+    checklist: paymentVerificationChecklistSchema.optional(),
   })
   .superRefine((data, ctx) => {
     if (data.decision === "REJECTED" && data.reason.length < 3) {
@@ -157,6 +182,16 @@ export const verifyPaymentSchema = z
         path: ["reason"],
         message: "বাতিলের কারণ কমপক্ষে ৩ অক্ষরে লিখুন।",
       });
+    }
+    if (data.decision === "VERIFIED" && data.checklist) {
+      const allChecked = Object.values(data.checklist).every(Boolean);
+      if (!allChecked) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["checklist"],
+          message: "অনুমোদনের পূর্বে ৬টি যাচাই চেকবক্সই নিশ্চিত করুন।",
+        });
+      }
     }
   });
 
@@ -174,6 +209,21 @@ export const recordPaymentSchema = z
       .optional()
       .transform((val) =>
         val ? normalizeDigits(val).trim().toUpperCase() : ""
+      ),
+    payment_date: z.string().trim().max(20).optional().default(""),
+    payment_reference: z.string().trim().max(120).optional().default(""),
+    screenshot_url: z
+      .string()
+      .trim()
+      .max(500)
+      .nullable()
+      .optional()
+      .refine(
+        (val) =>
+          !val ||
+          val.startsWith("/api/v1/payments/screenshots/") ||
+          val.startsWith("https://"),
+        { message: "অবৈধ স্ক্রিনশট URL।" }
       ),
     notes: z.string().trim().max(250).optional().default(""),
   })
@@ -222,6 +272,22 @@ export const cashHandoverCreateSchema = z.object({
     .min(2, "কোষাধ্যক্ষ বা গ্রহণকারীর নাম লিখুন")
     .max(100),
   amount: z.number().int().min(1, "জমার পরিমাণ ১ টাকার বেশি হতে হবে"),
+  variance_reason: z.string().trim().max(250).optional().default(""),
+  period_start: z.string().trim().max(20).optional().default(""),
+  period_end: z.string().trim().max(20).optional().default(""),
+  supporting_doc_url: z
+    .string()
+    .trim()
+    .max(500)
+    .nullable()
+    .optional()
+    .refine(
+      (val) =>
+        !val ||
+        val.startsWith("/api/v1/payments/screenshots/") ||
+        val.startsWith("https://"),
+      { message: "অবৈধ ডকুমেন্ট URL।" }
+    ),
   notes: z.string().trim().max(250).optional().default(""),
 });
 
@@ -230,34 +296,152 @@ export const cashHandoverDecisionSchema = z.object({
   notes: z.string().trim().max(250).optional().default(""),
 });
 
+export const cashAdjustmentCreateSchema = z.object({
+  collector_user_id: z.string().trim().min(1, "সংগ্রহকারী নির্বাচন করুন"),
+  collector_name_bn: z.string().trim().max(100).optional().default(""),
+  amount: z
+    .number()
+    .int()
+    .refine((v) => v !== 0, "সমন্বয়ের পরিমাণ শূন্য হতে পারবে না"),
+  notes: z.string().trim().min(3, "সমন্বয়ের কারণ কমপক্ষে ৩ অক্ষরে লিখুন").max(250),
+});
+
 export const donationCreateSchema = z.object({
-  donor_name: z.string().trim().min(2, "দাতা বা স্পন্সরের নাম লিখুন").max(120),
+  donor_name: z.string().trim().min(2, "দাতা বা প্রতিষ্ঠানের নাম লিখুন").max(120),
   phone: z
     .string()
     .optional()
     .transform((val) => (val ? normalizeBdPhone(val) : "")),
-  category: z.enum(["DONATION", "SPONSORSHIP"]),
+  address: z.string().trim().max(200).optional().default(""),
+  donation_date: z.string().trim().max(20).optional().default(""),
+  category: z.enum(["DONATION", "SPONSORSHIP"]).default("DONATION"),
   method: z.enum(["CASH", "BKASH_PRA", "NAGAD", "ROCKET", "BANK", "OTHER"]),
   amount: z.number().int().min(1, "টাকার পরিমাণ কমপক্ষে ১ টাকা হতে হবে"),
   reference: z.string().trim().max(100).optional().default(""),
+  supporting_doc_url: z.string().trim().max(500).nullable().optional().default(null),
   notes: z.string().trim().max(250).optional().default(""),
 });
 
+export const donationVerifySchema = z
+  .object({
+    decision: z.enum(["VERIFIED", "REJECTED"]),
+    reason: z.string().trim().max(250).optional().default(""),
+  })
+  .superRefine((d, ctx) => {
+    if (d.decision === "REJECTED" && d.reason.length < 3) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["reason"],
+        message: "বাতিলের কারণ কমপক্ষে ৩ অক্ষরে লিখুন",
+      });
+    }
+  });
+
+export const sponsorshipCreateSchema = z.object({
+  sponsor_name: z.string().trim().min(2, "স্পন্সর বা প্রতিষ্ঠানের নাম লিখুন").max(140),
+  contact_person: z.string().trim().max(100).optional().default(""),
+  mobile: z
+    .string()
+    .optional()
+    .transform((val) => (val ? normalizeBdPhone(val) : "")),
+  sponsorship_category: z.string().trim().min(2).max(60).default("OTHER"),
+  committed_amount: z.number().int().min(1, "প্রতিশ্রুত পরিমাণ কমপক্ষে ১ টাকা হতে হবে"),
+  sponsorship_date: z.string().trim().max(20).optional().default(""),
+  agreement_doc_url: z.string().trim().max(500).nullable().optional().default(null),
+  remarks: z.string().trim().max(250).optional().default(""),
+});
+
+export const sponsorshipPaymentCreateSchema = z.object({
+  amount: z.number().int().min(1, "প্রাপ্ত পরিমাণ কমপক্ষে ১ টাকা হতে হবে"),
+  method: z.enum(["CASH", "BKASH_PRA", "NAGAD", "ROCKET", "BANK", "OTHER"]),
+  trx_reference: z.string().trim().max(100).optional().default(""),
+  payment_date: z.string().trim().max(20).optional().default(""),
+  supporting_doc_url: z.string().trim().max(500).nullable().optional().default(null),
+  notes: z.string().trim().max(250).optional().default(""),
+});
+
+export const expenseCategoryUpsertSchema = z.object({
+  id: z.string().trim().optional(),
+  code: z
+    .string()
+    .trim()
+    .min(2, "ক্যাটাগরি কোড লিখুন")
+    .max(40)
+    .transform((s) => s.toUpperCase().replace(/[^A-Z0-9_]/g, "_")),
+  parent_id: z.string().trim().nullable().optional().default(null),
+  name_bn: z.string().trim().min(2, "ক্যাটাগরির বাংলা নাম লিখুন").max(100),
+  is_active: z.boolean().optional().default(true),
+  sort_order: z.number().int().min(1).max(999).optional().default(10),
+});
+
 export const expenseCreateSchema = z.object({
-  category: z.enum([
-    "TRANSPORT",
-    "FOOD",
-    "PRINTING",
-    "VENUE",
-    "SOUND_STAGE",
-    "RAFFLE",
-    "MISC",
-  ]),
+  category: z.string().trim().min(2, "খরচের ক্যাটাগরি নির্বাচন করুন").max(50),
+  category_id: z.string().trim().nullable().optional().default(null),
+  subcategory_name: z.string().trim().max(100).optional().default(""),
   title_bn: z.string().trim().min(2, "খরচের বিবরণ লিখুন").max(160),
   amount: z.number().int().min(1, "খরচের পরিমাণ কমপক্ষে ১ টাকা হতে হবে"),
+  expense_date: z.string().trim().max(20).optional().default(""),
+  payment_method: z
+    .enum(["CASH", "BKASH_PRA", "NAGAD", "ROCKET", "BANK", "OTHER"])
+    .optional()
+    .default("CASH"),
   paid_by: z.string().trim().min(2, "পরিশোধকারীর নাম লিখুন").max(100),
+  paid_to_vendor: z.string().trim().max(120).optional().default(""),
   voucher_no: z.string().trim().max(60).optional().default(""),
+  reference_no: z.string().trim().max(80).optional().default(""),
+  bill_attachment_url: z.string().trim().max(500).nullable().optional().default(null),
   notes: z.string().trim().max(250).optional().default(""),
+});
+
+export const expenseDecisionSchema = z
+  .object({
+    decision: z.enum(["APPROVED", "REJECTED", "PAID"]),
+    reason: z.string().trim().max(250).optional().default(""),
+  })
+  .superRefine((d, ctx) => {
+    if (d.decision === "REJECTED" && d.reason.length < 3) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["reason"],
+        message: "খরচ বাতিলের কারণ কমপক্ষে ৩ অক্ষরে লিখুন",
+      });
+    }
+  });
+
+export const otherIncomeCreateSchema = z.object({
+  title_bn: z.string().trim().min(2, "আয়ের উৎস/বিবরণ লিখুন").max(140),
+  source_reference: z.string().trim().max(100).optional().default(""),
+  amount: z.number().int().min(1, "আয়ের পরিমাণ কমপক্ষে ১ টাকা হতে হবে"),
+  method: z.enum(["CASH", "BKASH_PRA", "NAGAD", "ROCKET", "BANK", "OTHER"]),
+  trx_reference: z.string().trim().max(100).optional().default(""),
+  received_date: z.string().trim().max(20).optional().default(""),
+  notes: z.string().trim().max(250).optional().default(""),
+});
+
+export const financialSettingsUpdateSchema = z.object({
+  enabled_methods: z.array(z.string().trim().min(1)).optional(),
+  bkash_accounts: z
+    .array(z.object({ label: z.string().trim(), number: z.string().trim() }))
+    .optional(),
+  nagad_accounts: z
+    .array(z.object({ label: z.string().trim(), number: z.string().trim() }))
+    .optional(),
+  bank_accounts: z
+    .array(
+      z.object({
+        bank_name: z.string().trim(),
+        account_name: z.string().trim(),
+        account_no: z.string().trim(),
+        branch: z.string().trim(),
+      })
+    )
+    .optional(),
+  receipt_prefix: z.string().trim().min(2).max(12).optional(),
+  voucher_prefix: z.string().trim().min(2).max(12).optional(),
+  allow_self_expense_approval: z.boolean().optional(),
+  allow_self_handover_confirm: z.boolean().optional(),
+  reporting_start_date: z.string().trim().max(20).optional(),
+  reporting_end_date: z.string().trim().max(20).optional(),
 });
 
 export const ticketBookCreateSchema = z

@@ -57,10 +57,18 @@ import type {
   CollectorBalanceSummary,
   DonationRecord,
   ExpenseCategory,
+  ExpenseCategoryRecord,
   ExpenseRecord,
+  FinancialSettingsRecord,
+  OtherIncomeRecord,
   PaperBookSerialStatus,
+  PaymentLinkedTicketInfo,
+  PaymentVerificationChecklist,
+  PaymentVerificationLogItem,
   PermissionMode,
   RolePermissionTemplateRecord,
+  SponsorshipPaymentRecord,
+  SponsorshipRecord,
   TicketBookRecord,
   UserRole,
 } from "@/types/admin";
@@ -206,12 +214,19 @@ interface MockPayment {
   amount: number;
   sender_phone: string;
   trx_id: string;
+  payment_date?: string;
+  receipt_no?: string | null;
+  payment_reference?: string;
+  screenshot_url?: string | null;
+  submitted_by_name?: string | null;
   status: "PENDING_VERIFICATION" | "VERIFIED" | "REJECTED" | "VOID" | "REFUNDED";
   collected_by_user_id?: string | null;
   collected_by_name?: string | null;
   verified_by_name?: string | null;
   verified_at?: string | null;
   rejection_reason?: string | null;
+  verification_checklist?: PaymentVerificationChecklist | null;
+  verification_history?: PaymentVerificationLogItem[];
   notes?: string | null;
   created_at: string;
 }
@@ -282,7 +297,11 @@ interface MockDbState {
   cashLedger: CashLedgerEntry[];
   cashHandovers: CashHandoverRecord[];
   donations: DonationRecord[];
+  sponsorships?: SponsorshipRecord[];
+  expenseCategories?: ExpenseCategoryRecord[];
   expenses: ExpenseRecord[];
+  otherIncomes?: OtherIncomeRecord[];
+  financialSettings?: FinancialSettingsRecord;
   auditLogs: AuditLogRecord[];
   tickets: MockTicketRecord[];
   qrTokens: MockQrTokenRecord[];
@@ -332,6 +351,61 @@ function verifyMockPassword(password: string, storedHash: string): boolean {
     return crypto.timingSafeEqual(derived, storedBuf);
   } catch {
     return false;
+  }
+}
+
+const DEFAULT_EXPENSE_CATEGORY_SEED: Array<{
+  code: string;
+  name_bn: string;
+  sort_order: number;
+}> = [
+  { code: "FOOD", name_bn: "খাবার ও ক্যাটারিং", sort_order: 1 },
+  { code: "TRANSPORT", name_bn: "বাস ও পরিবহন", sort_order: 2 },
+  { code: "VENUE", name_bn: "ভেন্যু ও ব্যবস্থাপনা", sort_order: 3 },
+  { code: "DECORATION", name_bn: "সাজসজ্জা (Decoration)", sort_order: 4 },
+  { code: "CULTURAL", name_bn: "সাংস্কৃতিক অনুষ্ঠান", sort_order: 5 },
+  { code: "SOUND_STAGE", name_bn: "সাউন্ড ও মঞ্চ", sort_order: 6 },
+  { code: "RAFFLE", name_bn: "খেলাধুলা ও পুরস্কার", sort_order: 7 },
+  { code: "PRINTING", name_bn: "প্রিন্টিং ও স্টেশনারি", sort_order: 8 },
+  { code: "MARKETING", name_bn: "প্রচার ও যোগাযোগ", sort_order: 9 },
+  { code: "VOLUNTEER", name_bn: "স্বেচ্ছাসেবক ব্যবস্থাপনা", sort_order: 10 },
+  { code: "PHOTOGRAPHY", name_bn: "ফটোগ্রাফি ও ভিডিও", sort_order: 11 },
+  { code: "MEDICAL", name_bn: "চিকিৎসা ও জরুরি", sort_order: 12 },
+  { code: "MISC", name_bn: "অন্যান্য খরচ", sort_order: 13 },
+];
+
+function ensurePhase3FinanceState(state: MockDbState): void {
+  if (!state.sponsorships) state.sponsorships = [];
+  if (!state.otherIncomes) state.otherIncomes = [];
+  if (!state.expenseCategories || state.expenseCategories.length === 0) {
+    state.expenseCategories = DEFAULT_EXPENSE_CATEGORY_SEED.map((c) => ({
+      id: `ec-${c.code.toLowerCase()}`,
+      code: c.code,
+      parent_id: null,
+      name_bn: c.name_bn,
+      is_active: true,
+      sort_order: c.sort_order,
+    }));
+  }
+  if (!state.financialSettings) {
+    state.financialSettings = {
+      enabled_methods: ["CASH", "BKASH_PRA", "NAGAD", "ROCKET", "BANK"],
+      bkash_accounts: [
+        { label: "অফিসিয়াল বিকাশ (PRA)", number: DEFAULT_SETTINGS.bkash_pra_number },
+      ],
+      nagad_accounts: DEFAULT_SETTINGS.nagad_number
+        ? [{ label: "অফিসিয়াল নগদ", number: DEFAULT_SETTINGS.nagad_number }]
+        : [],
+      bank_accounts: [],
+      receipt_prefix: "RCP",
+      voucher_prefix: "VCH",
+      allow_self_expense_approval: false,
+      allow_self_handover_confirm: false,
+      reporting_start_date: "",
+      reporting_end_date: "",
+      updated_by_name: "System Default",
+      updated_at: new Date().toISOString(),
+    };
   }
 }
 
@@ -822,6 +896,7 @@ function normalizeState(raw: Partial<MockDbState>): MockDbState {
   };
 
   ensureRbacState(state);
+  ensurePhase3FinanceState(state);
 
   if (state.ticketInventory.length < 500) {
     reconcileUnified500InventoryInState(state);
@@ -1563,10 +1638,26 @@ export function registerMockFamily(
   if (totalAmount > 0 && isDigitalMethod && normalizedTrx) {
     const duplicateTrx = state.payments.some(
       (p) =>
+        p.method === payload.payment.method &&
         p.status !== "VOID" &&
+        p.status !== "REJECTED" &&
         p.trx_id.trim().toUpperCase() === normalizedTrx
     );
     if (duplicateTrx) {
+      appendAudit(
+        state,
+        { type: "PUBLIC", id: null, name: payload.members[0]?.phone || "PUBLIC" },
+        "DUPLICATE_TRX_ATTEMPT",
+        "payments",
+        null,
+        {
+          module: "FINANCE",
+          method: payload.payment.method,
+          trx_id: normalizedTrx,
+          channel: "ONLINE_SELF",
+        }
+      );
+      saveState(state);
       throw new MockStoreError(
         "DUPLICATE_TRX_ID",
         "এই ট্রানজেকশন আইডি (TrxID) দিয়ে ইতিপূর্বে একটি পেমেন্ট জমা দেওয়া হয়েছে।",
@@ -1691,7 +1782,14 @@ export function registerMockFamily(
       amount: payload.payment.amount,
       sender_phone: payload.payment.sender_phone ?? "",
       trx_id: normalizedTrx,
+      payment_date:
+        payload.payment.payment_date || now.slice(0, 10),
+      receipt_no: generateMockReceiptNo(state, now),
+      payment_reference: payload.payment.payment_reference || "",
+      screenshot_url: payload.payment.screenshot_url ?? null,
+      submitted_by_name: payload.members[0]?.name || payload.members[0]?.phone || "অনলাইন নিবন্ধনকারী",
       status: "PENDING_VERIFICATION",
+      verification_history: [],
       created_at: now,
     });
   }
@@ -1920,12 +2018,56 @@ export function getMockAdminDashboard(
     const pendingPayments = state.payments.filter(
       (p) => p.status === "PENDING_VERIFICATION"
     );
-    const totalDonations = state.donations
-      .filter((d) => d.status === "ACTIVE")
+    const totalDonationsOnly = state.donations
+      .filter(
+        (d) =>
+          d.status === "ACTIVE" &&
+          d.category === "DONATION" &&
+          (d.verification_status ?? "VERIFIED") === "VERIFIED"
+      )
       .reduce((s, d) => s + d.amount, 0);
-    const totalExpenses = state.expenses
-      .filter((e) => e.status === "ACTIVE")
-      .reduce((s, e) => s + e.amount, 0);
+    const legacySponsorDonations = state.donations
+      .filter(
+        (d) =>
+          d.status === "ACTIVE" &&
+          d.category === "SPONSORSHIP" &&
+          (d.verification_status ?? "VERIFIED") === "VERIFIED"
+      )
+      .reduce((s, d) => s + d.amount, 0);
+    const activeSponsors = (state.sponsorships || []).filter(
+      (sp) => sp.status === "ACTIVE"
+    );
+    const totalSponsorCommitted = activeSponsors.reduce(
+      (s, sp) => s + sp.committed_amount,
+      0
+    );
+    const totalSponsorReceived =
+      legacySponsorDonations +
+      activeSponsors.reduce(
+        (s, sp) =>
+          s +
+          (sp.payments || [])
+            .filter((pm) => pm.verification_status === "VERIFIED")
+            .reduce((ps, pm) => ps + pm.amount, 0),
+        0
+      );
+    const totalOtherIncome = (state.otherIncomes || [])
+      .filter((o) => o.status === "ACTIVE" && o.verification_status === "VERIFIED")
+      .reduce((s, o) => s + o.amount, 0);
+    const totalGrossIncome =
+      totalCollected + totalDonationsOnly + totalSponsorReceived + totalOtherIncome;
+
+    const approvedExpensesList = state.expenses.filter(
+      (e) =>
+        e.status === "ACTIVE" &&
+        (e.approval_status === "APPROVED" ||
+          e.approval_status === "PAID" ||
+          !e.approval_status)
+    );
+    const totalExpenses = approvedExpensesList.reduce((s, e) => s + e.amount, 0);
+    const pendingExpensesList = state.expenses.filter(
+      (e) => e.status === "ACTIVE" && e.approval_status === "PENDING"
+    );
     const totalCashCollected = state.cashLedger.reduce((s, c) => s + c.amount, 0);
     const totalCashConfirmedHandover = state.cashHandovers
       .filter((h) => h.status === "CONFIRMED")
@@ -1940,9 +2082,23 @@ export function getMockAdminDashboard(
         (s, p) => s + p.amount,
         0
       ),
-      total_donations: totalDonations,
+      total_donations: totalDonationsOnly,
+      total_donations_only: totalDonationsOnly,
+      total_sponsorship_committed: totalSponsorCommitted,
+      total_sponsorship_received: totalSponsorReceived,
+      total_sponsorship_outstanding: Math.max(
+        0,
+        totalSponsorCommitted - totalSponsorReceived
+      ),
+      total_other_income: totalOtherIncome,
+      total_gross_income: totalGrossIncome,
       total_expenses: totalExpenses,
-      net_surplus_deficit: totalCollected + totalDonations - totalExpenses,
+      total_pending_expenses_count: pendingExpensesList.length,
+      total_pending_expenses_amount: pendingExpensesList.reduce(
+        (s, e) => s + e.amount,
+        0
+      ),
+      net_surplus_deficit: totalGrossIncome - totalExpenses,
       total_cash_collected: totalCashCollected,
       total_cash_confirmed_handover: totalCashConfirmedHandover,
       total_cash_in_hand: totalCashCollected - totalCashConfirmedHandover,
@@ -2005,6 +2161,147 @@ export function getMockAdminDashboard(
   };
 }
 
+function generateMockReceiptNo(state: MockDbState, isoNow = new Date().toISOString()): string {
+  const yymmdd = isoNow.slice(2, 10).replace(/-/g, "");
+  for (let i = 0; i < 10; i++) {
+    const suffix = crypto.randomBytes(3).toString("hex").toUpperCase().slice(0, 5);
+    const candidate = `RCP-${yymmdd}-${suffix}`;
+    if (!state.payments.some((p) => p.receipt_no === candidate)) {
+      return candidate;
+    }
+  }
+  return `RCP-${yymmdd}-${Date.now().toString(36).toUpperCase().slice(-5)}`;
+}
+
+function generateMockCashCode(
+  prefix: "CSH" | "HND",
+  existingCodes: Array<string | null | undefined>,
+  isoNow = new Date().toISOString()
+): string {
+  const yymmdd = isoNow.slice(2, 10).replace(/-/g, "");
+  const set = new Set(existingCodes.filter(Boolean) as string[]);
+  for (let i = 0; i < 12; i++) {
+    const suffix = crypto.randomBytes(3).toString("hex").toUpperCase().slice(0, 5);
+    const candidate = `${prefix}-${yymmdd}-${suffix}`;
+    if (!set.has(candidate)) return candidate;
+  }
+  return `${prefix}-${yymmdd}-${Date.now().toString(36).toUpperCase().slice(-5)}`;
+}
+
+function appendMockCashLedgerEntry(
+  state: MockDbState,
+  opts: {
+    collector_user_id: string;
+    collector_name_bn: string;
+    payment_id: string | null;
+    tracking_code?: string | null;
+    entry_type: "COLLECTION" | "ADJUSTMENT" | "REVERSAL";
+    amount: number;
+    notes: string;
+    created_by_name?: string | null;
+    nowIso?: string;
+  }
+): CashLedgerEntry {
+  if (
+    opts.entry_type === "COLLECTION" &&
+    opts.payment_id &&
+    state.cashLedger.some(
+      (e) => e.entry_type === "COLLECTION" && e.payment_id === opts.payment_id
+    )
+  ) {
+    throw new MockStoreError(
+      "DUPLICATE_COLLECTION",
+      "এই পেমেন্টের জন্য নগদ সংগ্রহ ইতিপূর্বে রেকর্ড করা হয়েছে।",
+      409
+    );
+  }
+
+  const now = opts.nowIso || new Date().toISOString();
+  const receiptNo = generateMockCashCode(
+    "CSH",
+    state.cashLedger.map((c) => c.receipt_no),
+    now
+  );
+
+  const entry: CashLedgerEntry = {
+    id: crypto.randomUUID(),
+    collector_user_id: opts.collector_user_id,
+    collector_name_bn: opts.collector_name_bn,
+    payment_id: opts.payment_id,
+    tracking_code: opts.tracking_code ?? "ADJUSTMENT",
+    receipt_no: receiptNo,
+    collection_date: now.slice(0, 10),
+    handover_id: null,
+    created_by_name: opts.created_by_name ?? opts.collector_name_bn,
+    entry_type: opts.entry_type,
+    amount: opts.amount,
+    notes: opts.notes,
+    created_at: now,
+  };
+  state.cashLedger.unshift(entry);
+  return entry;
+}
+
+function buildMockEnrichedPaymentRecord(
+  state: MockDbState,
+  p: MockPayment
+): AdminPaymentRecord {
+  const family = state.families.find((f) => f.id === p.family_id);
+  const reg = state.registrations.find((r) => r.id === p.registration_id);
+  const regParts = state.participants
+    .filter((pt) => pt.registration_id === p.registration_id)
+    .sort((a, b) => a.member_order - b.member_order);
+  const linkedTickets: PaymentLinkedTicketInfo[] = regParts.map((pt) => {
+    const inv = state.ticketInventory.find((t) => t.participant_id === pt.id);
+    return {
+      participant_id: pt.id,
+      participant_name: pt.name,
+      ticket_serial: pt.ticket_serial,
+      ticket_code: pt.ticket_code ?? inv?.ticket_code ?? null,
+      ticket_inventory_status: inv?.inventory_status,
+    };
+  });
+
+  return {
+    id: p.id,
+    registration_id: p.registration_id,
+    family_id: p.family_id,
+    tracking_code: family?.tracking_code || "",
+    primary_name: regParts[0]?.name || "",
+    primary_phone: family?.primary_phone || "",
+    building_name_bn: family
+      ? resolveFamilyBuildingDisplay(state, family)
+      : "উল্লেখ নেই",
+    channel: reg?.channel,
+    order_total_amount: reg?.total_amount ?? 0,
+    order_paid_amount: reg?.paid_amount ?? 0,
+    order_due_amount: reg?.due_amount ?? 0,
+    order_payment_status: reg?.payment_status,
+    ticket_count: regParts.length,
+    linked_tickets: linkedTickets,
+    method: p.method,
+    amount: p.amount,
+    sender_phone: p.sender_phone,
+    trx_id: p.trx_id,
+    payment_date: p.payment_date || p.created_at.slice(0, 10),
+    receipt_no: p.receipt_no ?? null,
+    payment_reference: p.payment_reference ?? "",
+    screenshot_url: p.screenshot_url ?? null,
+    submitted_by_name:
+      p.submitted_by_name ?? p.collected_by_name ?? regParts[0]?.name ?? null,
+    status: p.status,
+    collected_by_user_id: p.collected_by_user_id,
+    collected_by_name: p.collected_by_name,
+    verified_by_name: p.verified_by_name,
+    verified_at: p.verified_at,
+    rejection_reason: p.rejection_reason,
+    verification_checklist: p.verification_checklist ?? null,
+    verification_history: p.verification_history ?? [],
+    notes: p.notes,
+    created_at: p.created_at,
+  };
+}
+
 function hydrateAdminRegistration(
   state: MockDbState,
   reg: MockRegistration,
@@ -2014,31 +2311,11 @@ function hydrateAdminRegistration(
   const participants = state.participants
     .filter((p) => p.registration_id === reg.id)
     .sort((a, b) => a.member_order - b.member_order);
-  const primaryName = participants[0]?.name || "";
 
   const payments: AdminPaymentRecord[] = includeFinance
     ? state.payments
         .filter((p) => p.registration_id === reg.id)
-        .map((p) => ({
-          id: p.id,
-          registration_id: p.registration_id,
-          family_id: p.family_id,
-          tracking_code: family.tracking_code,
-          primary_name: primaryName,
-          primary_phone: family.primary_phone,
-          method: p.method,
-          amount: p.amount,
-          sender_phone: p.sender_phone,
-          trx_id: p.trx_id,
-          status: p.status,
-          collected_by_user_id: p.collected_by_user_id,
-          collected_by_name: p.collected_by_name,
-          verified_by_name: p.verified_by_name,
-          verified_at: p.verified_at,
-          rejection_reason: p.rejection_reason,
-          notes: p.notes,
-          created_at: p.created_at,
-        }))
+        .map((p) => buildMockEnrichedPaymentRecord(state, p))
     : [];
 
   return {
@@ -2177,6 +2454,9 @@ export function registerMockCommitteeFamily(
       amount: number;
       sender_phone?: string;
       trx_id?: string;
+      payment_date?: string;
+      payment_reference?: string;
+      screenshot_url?: string | null;
       notes?: string;
     };
   }
@@ -2208,9 +2488,27 @@ export function registerMockCommitteeFamily(
 
   if (input.payment.amount > 0 && isDigital && normalizedTrx) {
     const duplicate = state.payments.some(
-      (p) => p.status !== "VOID" && p.trx_id.trim().toUpperCase() === normalizedTrx
+      (p) =>
+        p.method === input.payment.method &&
+        p.status !== "VOID" &&
+        p.status !== "REJECTED" &&
+        p.trx_id.trim().toUpperCase() === normalizedTrx
     );
     if (duplicate) {
+      appendAudit(
+        state,
+        { type: actor.role, id: actor.id, name: actor.name_bn },
+        "DUPLICATE_TRX_ATTEMPT",
+        "payments",
+        null,
+        {
+          module: "FINANCE",
+          method: input.payment.method,
+          trx_id: normalizedTrx,
+          channel: input.channel,
+        }
+      );
+      saveState(state);
       throw new MockStoreError(
         "DUPLICATE_TRX_ID",
         "এই ট্রানজেকশন আইডি (TrxID) ইতিপূর্বে ব্যবহৃত হয়েছে।",
@@ -2307,18 +2605,23 @@ export function registerMockCommitteeFamily(
       amount: input.payment.amount,
       sender_phone: input.payment.sender_phone ?? "",
       trx_id: normalizedTrx,
+      payment_date: input.payment.payment_date || now.slice(0, 10),
+      receipt_no: generateMockReceiptNo(state, now),
+      payment_reference: input.payment.payment_reference || "",
+      screenshot_url: input.payment.screenshot_url ?? null,
+      submitted_by_name: actor.name_bn,
       status: paymentStatus,
       collected_by_user_id: actor.id,
       collected_by_name: actor.name_bn,
       verified_by_name: isInstantConfirmed ? actor.name_bn : null,
       verified_at: isInstantConfirmed ? now : null,
+      verification_history: [],
       notes: input.payment.notes || "",
       created_at: now,
     });
 
     if (input.payment.method === "CASH") {
-      state.cashLedger.unshift({
-        id: crypto.randomUUID(),
+      appendMockCashLedgerEntry(state, {
         collector_user_id: actor.id,
         collector_name_bn: actor.name_bn,
         payment_id: paymentId,
@@ -2326,7 +2629,8 @@ export function registerMockCommitteeFamily(
         entry_type: "COLLECTION",
         amount: input.payment.amount,
         notes: `${input.channel} নিবন্ধন নগদ সংগ্রহ (${trackingCode})`,
-        created_at: now,
+        created_by_name: actor.name_bn,
+        nowIso: now,
       });
     }
   }
@@ -2447,6 +2751,9 @@ export function recordMockPaymentOnRegistration(
     amount: number;
     sender_phone?: string;
     trx_id?: string;
+    payment_date?: string;
+    payment_reference?: string;
+    screenshot_url?: string | null;
     notes?: string;
   }
 ): AdminRegistrationRecord {
@@ -2474,9 +2781,27 @@ export function recordMockPaymentOnRegistration(
 
   if (isDigital && normalizedTrx) {
     const duplicate = state.payments.some(
-      (p) => p.status !== "VOID" && p.trx_id.trim().toUpperCase() === normalizedTrx
+      (p) =>
+        p.method === input.method &&
+        p.status !== "VOID" &&
+        p.status !== "REJECTED" &&
+        p.trx_id.trim().toUpperCase() === normalizedTrx
     );
     if (duplicate) {
+      appendAudit(
+        state,
+        { type: actor.role, id: actor.id, name: actor.name_bn },
+        "DUPLICATE_TRX_ATTEMPT",
+        "payments",
+        null,
+        {
+          module: "FINANCE",
+          tracking_code: family.tracking_code,
+          method: input.method,
+          trx_id: normalizedTrx,
+        }
+      );
+      saveState(state);
       throw new MockStoreError(
         "DUPLICATE_TRX_ID",
         "এই ট্রানজেকশন আইডি (TrxID) ইতিপূর্বে ব্যবহৃত হয়েছে।",
@@ -2489,6 +2814,7 @@ export function recordMockPaymentOnRegistration(
   const paymentId = crypto.randomUUID();
   const isInstantConfirmed =
     input.method === "CASH" || input.method === "SPONSORED";
+  const receiptNo = generateMockReceiptNo(state, now);
 
   state.payments.push({
     id: paymentId,
@@ -2499,26 +2825,32 @@ export function recordMockPaymentOnRegistration(
     amount: input.amount,
     sender_phone: input.sender_phone ?? "",
     trx_id: normalizedTrx,
+    payment_date: input.payment_date || now.slice(0, 10),
+    receipt_no: receiptNo,
+    payment_reference: input.payment_reference || "",
+    screenshot_url: input.screenshot_url ?? null,
+    submitted_by_name: actor.name_bn,
     status: isInstantConfirmed ? "VERIFIED" : "PENDING_VERIFICATION",
     collected_by_user_id: actor.id,
     collected_by_name: actor.name_bn,
     verified_by_name: isInstantConfirmed ? actor.name_bn : null,
     verified_at: isInstantConfirmed ? now : null,
+    verification_history: [],
     notes: input.notes || "",
     created_at: now,
   });
 
   if (input.method === "CASH") {
-    state.cashLedger.unshift({
-      id: crypto.randomUUID(),
+    appendMockCashLedgerEntry(state, {
       collector_user_id: actor.id,
       collector_name_bn: actor.name_bn,
       payment_id: paymentId,
       tracking_code: family.tracking_code,
       entry_type: "COLLECTION",
       amount: input.amount,
-      notes: `বকেয়া/আংশিক নগদ সংগ্রহ (${family.tracking_code})`,
-      created_at: now,
+      notes: `বকেয়া/আংশিক নগদ সংগ্রহ (${family.tracking_code} • ${receiptNo})`,
+      created_by_name: actor.name_bn,
+      nowIso: now,
     });
   }
 
@@ -2534,6 +2866,9 @@ export function recordMockPaymentOnRegistration(
       name: actor.name_bn,
     });
   }
+  const linkedTicketCodes = state.participants
+    .filter((pt) => pt.registration_id === reg.id && pt.ticket_code)
+    .map((pt) => pt.ticket_code as string);
   appendAudit(
     state,
     { type: actor.role, id: actor.id, name: actor.name_bn },
@@ -2541,7 +2876,10 @@ export function recordMockPaymentOnRegistration(
     "payments",
     paymentId,
     {
+      module: "FINANCE",
       tracking_code: family.tracking_code,
+      receipt_no: receiptNo,
+      related_ticket_codes: linkedTicketCodes,
       method: input.method,
       amount: input.amount,
       trx_id: normalizedTrx || null,
@@ -2558,39 +2896,15 @@ export function listMockPayments(statusFilter?: string): AdminPaymentRecord[] {
     .filter((p) => !statusFilter || statusFilter === "ALL" || p.status === statusFilter)
     .slice()
     .sort((a, b) => b.created_at.localeCompare(a.created_at))
-    .map((p) => {
-      const family = state.families.find((f) => f.id === p.family_id);
-      const firstParticipant = state.participants.find(
-        (pt) => pt.registration_id === p.registration_id && pt.member_order === 1
-      );
-      return {
-        id: p.id,
-        registration_id: p.registration_id,
-        family_id: p.family_id,
-        tracking_code: family?.tracking_code || "",
-        primary_name: firstParticipant?.name || "",
-        primary_phone: family?.primary_phone || "",
-        method: p.method,
-        amount: p.amount,
-        sender_phone: p.sender_phone,
-        trx_id: p.trx_id,
-        status: p.status,
-        collected_by_user_id: p.collected_by_user_id,
-        collected_by_name: p.collected_by_name,
-        verified_by_name: p.verified_by_name,
-        verified_at: p.verified_at,
-        rejection_reason: p.rejection_reason,
-        notes: p.notes,
-        created_at: p.created_at,
-      };
-    });
+    .map((p) => buildMockEnrichedPaymentRecord(state, p));
 }
 
 export function verifyMockPayment(
   actor: AdminSessionUser,
   paymentId: string,
   decision: "VERIFIED" | "REJECTED",
-  reason: string
+  reason: string,
+  checklist?: PaymentVerificationChecklist
 ): AdminPaymentRecord {
   const state = loadState();
   const payment = state.payments.find((p) => p.id === paymentId);
@@ -2605,13 +2919,48 @@ export function verifyMockPayment(
     );
   }
 
+  const normalizedTrx = payment.trx_id.trim().toUpperCase();
+  if (
+    decision === "VERIFIED" &&
+    normalizedTrx &&
+    payment.method !== "CASH" &&
+    payment.method !== "SPONSORED"
+  ) {
+    const dupVerified = state.payments.some(
+      (other) =>
+        other.id !== payment.id &&
+        other.method === payment.method &&
+        other.status === "VERIFIED" &&
+        other.trx_id.trim().toUpperCase() === normalizedTrx
+    );
+    if (dupVerified) {
+      throw new MockStoreError(
+        "DUPLICATE_TRX_ID",
+        "এই ট্রানজেকশন আইডি (TrxID) ইতিপূর্বে অন্য অনুমোদিত পেমেন্টে ব্যবহৃত হয়েছে।",
+        409
+      );
+    }
+  }
+
+  const prevStatus = payment.status;
   const now = new Date().toISOString();
   payment.status = decision;
   payment.verified_by_name = actor.name_bn;
   payment.verified_at = now;
   if (decision === "REJECTED") {
     payment.rejection_reason = reason;
+  } else if (checklist) {
+    payment.verification_checklist = checklist;
   }
+  payment.verification_history = payment.verification_history ?? [];
+  payment.verification_history.unshift({
+    id: crypto.randomUUID(),
+    decision,
+    reason: reason || null,
+    checklist_json: checklist ?? null,
+    verified_by_name: actor.name_bn,
+    created_at: now,
+  });
 
   const reg = state.registrations.find((r) => r.id === payment.registration_id);
   if (reg) {
@@ -2630,6 +2979,10 @@ export function verifyMockPayment(
     }
   }
 
+  const linkedTicketCodes = state.participants
+    .filter((pt) => pt.registration_id === payment.registration_id && pt.ticket_code)
+    .map((pt) => pt.ticket_code as string);
+
   appendAudit(
     state,
     { type: actor.role, id: actor.id, name: actor.name_bn },
@@ -2637,10 +2990,15 @@ export function verifyMockPayment(
     "payments",
     payment.id,
     {
+      module: "FINANCE",
+      previous_status: prevStatus,
+      new_status: decision,
       trx_id: payment.trx_id,
       amount: payment.amount,
       decision,
       reason: reason || null,
+      checklist: checklist ?? null,
+      related_ticket_codes: linkedTicketCodes,
     }
   );
 
@@ -2673,8 +3031,7 @@ export function reverseOrVoidMockPayment(
 
   if (payment.method === "CASH" && prevStatus === "VERIFIED") {
     const family = state.families.find((f) => f.id === payment.family_id);
-    state.cashLedger.unshift({
-      id: crypto.randomUUID(),
+    appendMockCashLedgerEntry(state, {
       collector_user_id: payment.collected_by_user_id || actor.id,
       collector_name_bn: payment.collected_by_name || actor.name_bn,
       payment_id: payment.id,
@@ -2682,7 +3039,7 @@ export function reverseOrVoidMockPayment(
       entry_type: "REVERSAL",
       amount: -payment.amount,
       notes: `${actionType}: ${reason}`,
-      created_at: new Date().toISOString(),
+      created_by_name: actor.name_bn,
     });
   }
 
@@ -2716,35 +3073,139 @@ export function reverseOrVoidMockPayment(
   return listMockPayments().find((p) => p.id === payment.id)!;
 }
 
-export function getMockCashLedgerData(): {
+function buildMockEnrichedCashLedgerEntry(
+  state: MockDbState,
+  entry: CashLedgerEntry
+): CashLedgerEntry {
+  const pay = entry.payment_id
+    ? state.payments.find((p) => p.id === entry.payment_id)
+    : undefined;
+  const reg = pay
+    ? state.registrations.find((r) => r.id === pay.registration_id)
+    : undefined;
+  const fam = pay
+    ? state.families.find((f) => f.id === pay.family_id)
+    : entry.tracking_code
+      ? state.families.find((f) => f.tracking_code === entry.tracking_code)
+      : undefined;
+  const regParts = reg
+    ? state.participants
+        .filter((pt) => pt.registration_id === reg.id)
+        .sort((a, b) => a.member_order - b.member_order)
+    : [];
+  const linkedTickets: PaymentLinkedTicketInfo[] = regParts.map((pt) => {
+    const inv = state.ticketInventory.find((t) => t.participant_id === pt.id);
+    return {
+      participant_id: pt.id,
+      participant_name: pt.name,
+      ticket_serial: pt.ticket_serial,
+      ticket_code: pt.ticket_code ?? inv?.ticket_code ?? null,
+      ticket_inventory_status: inv?.inventory_status,
+    };
+  });
+
+  return {
+    ...entry,
+    tracking_code: fam?.tracking_code || entry.tracking_code || "ADJUSTMENT",
+    receipt_no: pay?.receipt_no || entry.receipt_no || null,
+    collection_date: entry.collection_date || entry.created_at.slice(0, 10),
+    handover_id: entry.handover_id ?? null,
+    order_id: reg?.id ?? null,
+    building_name_bn: fam
+      ? resolveFamilyBuildingDisplay(state, fam)
+      : "—",
+    primary_name: regParts[0]?.name || "",
+    ticket_count: regParts.length,
+    linked_tickets: linkedTickets,
+    created_by_name: entry.created_by_name ?? entry.collector_name_bn,
+  };
+}
+
+function buildMockEnrichedHandover(
+  state: MockDbState,
+  h: CashHandoverRecord
+): CashHandoverRecord {
+  const linkedIds = h.linked_collection_ids || [];
+  const linkedEntries = state.cashLedger.filter(
+    (e) => e.handover_id === h.id || linkedIds.includes(e.id)
+  );
+  const ticketCodes = new Set<string>();
+  for (const entry of linkedEntries) {
+    const enriched = buildMockEnrichedCashLedgerEntry(state, entry);
+    for (const lt of enriched.linked_tickets || []) {
+      if (lt.ticket_code) ticketCodes.add(lt.ticket_code);
+    }
+  }
+  return {
+    ...h,
+    handover_code: h.handover_code || `HND-${h.id.slice(0, 6).toUpperCase()}`,
+    expected_amount: h.expected_amount ?? h.amount,
+    variance_amount: h.variance_amount ?? 0,
+    variance_reason: h.variance_reason ?? "",
+    period_start: h.period_start ?? null,
+    period_end: h.period_end ?? null,
+    supporting_doc_url: h.supporting_doc_url ?? null,
+    linked_collection_ids: linkedIds,
+    linked_tickets_summary: Array.from(ticketCodes).sort(),
+  };
+}
+
+export function getMockCashLedgerData(scopeCollectorUserId?: string): {
   entries: CashLedgerEntry[];
   collectorBalances: CollectorBalanceSummary[];
   handovers: CashHandoverRecord[];
+  is_scoped_to_self?: boolean;
 } {
   const state = loadState();
   const collectorMap = new Map<string, CollectorBalanceSummary>();
 
-  for (const entry of state.cashLedger) {
+  const scopedEntriesRaw = scopeCollectorUserId
+    ? state.cashLedger.filter((e) => e.collector_user_id === scopeCollectorUserId)
+    : state.cashLedger;
+  const scopedHandoversRaw = scopeCollectorUserId
+    ? state.cashHandovers.filter((h) => h.from_user_id === scopeCollectorUserId)
+    : state.cashHandovers;
+
+  for (const entry of scopedEntriesRaw) {
     const existing = collectorMap.get(entry.collector_user_id) || {
       collector_user_id: entry.collector_user_id,
       collector_name_bn: entry.collector_name_bn,
+      opening_balance: 0,
       total_collected: 0,
+      approved_adjustments: 0,
       total_handed_over_confirmed: 0,
       pending_handover: 0,
+      unreconciled_collected: 0,
+      unreconciled_count: 0,
       cash_in_hand: 0,
+      closing_balance: 0,
     };
-    existing.total_collected += entry.amount;
+    if (entry.entry_type === "ADJUSTMENT") {
+      existing.approved_adjustments = (existing.approved_adjustments || 0) + entry.amount;
+    } else {
+      existing.total_collected += entry.amount;
+    }
+    if (!entry.handover_id) {
+      existing.unreconciled_collected =
+        (existing.unreconciled_collected || 0) + entry.amount;
+      existing.unreconciled_count = (existing.unreconciled_count || 0) + 1;
+    }
     collectorMap.set(entry.collector_user_id, existing);
   }
 
-  for (const h of state.cashHandovers) {
+  for (const h of scopedHandoversRaw) {
     const existing = collectorMap.get(h.from_user_id) || {
       collector_user_id: h.from_user_id,
       collector_name_bn: h.from_name_bn,
+      opening_balance: 0,
       total_collected: 0,
+      approved_adjustments: 0,
       total_handed_over_confirmed: 0,
       pending_handover: 0,
+      unreconciled_collected: 0,
+      unreconciled_count: 0,
       cash_in_hand: 0,
+      closing_balance: 0,
     };
     if (h.status === "CONFIRMED") {
       existing.total_handed_over_confirmed += h.amount;
@@ -2754,47 +3215,123 @@ export function getMockCashLedgerData(): {
     collectorMap.set(h.from_user_id, existing);
   }
 
-  const collectorBalances = Array.from(collectorMap.values()).map((c) => ({
-    ...c,
-    cash_in_hand: c.total_collected - c.total_handed_over_confirmed,
-  }));
+  const collectorBalances = Array.from(collectorMap.values()).map((c) => {
+    const closing =
+      (c.opening_balance || 0) +
+      c.total_collected +
+      (c.approved_adjustments || 0) -
+      c.total_handed_over_confirmed;
+    return {
+      ...c,
+      cash_in_hand: closing,
+      closing_balance: closing,
+    };
+  });
 
   return {
-    entries: state.cashLedger,
+    entries: scopedEntriesRaw.map((e) => buildMockEnrichedCashLedgerEntry(state, e)),
     collectorBalances,
-    handovers: state.cashHandovers,
+    handovers: scopedHandoversRaw.map((h) => buildMockEnrichedHandover(state, h)),
+    is_scoped_to_self: Boolean(scopeCollectorUserId),
   };
 }
 
 export function createMockCashHandover(
   actor: AdminSessionUser,
-  input: { to_name_bn: string; amount: number; notes?: string }
+  input: {
+    to_name_bn: string;
+    amount: number;
+    variance_reason?: string;
+    period_start?: string;
+    period_end?: string;
+    supporting_doc_url?: string | null;
+    notes?: string;
+  }
 ): CashHandoverRecord {
   const state = loadState();
+  const hasPending = state.cashHandovers.some(
+    (h) => h.from_user_id === actor.id && h.status === "PENDING"
+  );
+  if (hasPending) {
+    throw new MockStoreError(
+      "PENDING_HANDOVER_EXISTS",
+      "আপনার একটি হ্যান্ডওভার অনুরোধ ইতিমধ্যেই যাচাইয়ের অপেক্ষায় রয়েছে। সেটি নিষ্পত্তি না হওয়া পর্যন্ত নতুন অনুরোধ পাঠানো যাবে না।",
+      409
+    );
+  }
+
+  const unreconciled = state.cashLedger.filter(
+    (e) => e.collector_user_id === actor.id && !e.handover_id
+  );
+  const expectedAmount = unreconciled.reduce((s, e) => s + e.amount, 0);
+  if (unreconciled.length === 0 || expectedAmount <= 0) {
+    throw new MockStoreError(
+      "NO_UNRECONCILED_CASH",
+      "আপনার হাতে হ্যান্ডওভার করার মতো কোনো অমীমাংসিত নগদ সংগ্রহ নেই।",
+      400
+    );
+  }
+
+  const varianceAmount = input.amount - expectedAmount;
+  const varianceReason = (input.variance_reason || "").trim();
+  if (varianceAmount !== 0 && varianceReason.length < 3) {
+    throw new MockStoreError(
+      "VARIANCE_REASON_REQUIRED",
+      `প্রত্যাশিত (${expectedAmount}৳) ও প্রকৃত (${input.amount}৳) জমার মধ্যে ${Math.abs(varianceAmount)}৳ পার্থক্য রয়েছে; অনুগ্রহ করে কারণ লিখুন।`,
+      400
+    );
+  }
+
+  const now = new Date().toISOString();
+  const linkedIds = unreconciled.map((e) => e.id);
+  const handoverCode = generateMockCashCode(
+    "HND",
+    state.cashHandovers.map((h) => h.handover_code),
+    now
+  );
+
   const record: CashHandoverRecord = {
     id: crypto.randomUUID(),
+    handover_code: handoverCode,
     from_user_id: actor.id,
     from_name_bn: actor.name_bn,
     to_name_bn: input.to_name_bn,
+    expected_amount: expectedAmount,
     amount: input.amount,
+    variance_amount: varianceAmount,
+    variance_reason: varianceReason,
+    period_start: input.period_start || unreconciled[unreconciled.length - 1].created_at.slice(0, 10),
+    period_end: input.period_end || now.slice(0, 10),
+    supporting_doc_url: input.supporting_doc_url ?? null,
+    linked_collection_ids: linkedIds,
     status: "PENDING",
     notes: input.notes || "",
+    confirmed_by_user_id: null,
     confirmed_by_name: null,
     confirmed_at: null,
-    created_at: new Date().toISOString(),
+    created_at: now,
   };
 
   state.cashHandovers.unshift(record);
+  const enriched = buildMockEnrichedHandover(state, record);
   appendAudit(
     state,
     { type: actor.role, id: actor.id, name: actor.name_bn },
     "CASH_HANDOVER_CREATED",
     "cash_handovers",
     record.id,
-    { to_name_bn: input.to_name_bn, amount: input.amount }
+    {
+      module: "FINANCE",
+      handover_code: handoverCode,
+      to_name_bn: input.to_name_bn,
+      expected_amount: expectedAmount,
+      actual_amount: input.amount,
+      variance_amount: varianceAmount,
+      related_ticket_codes: enriched.linked_tickets_summary,
+    }
   );
   saveState(state);
-  return record;
+  return enriched;
 }
 
 export function decideMockCashHandover(
@@ -2815,28 +3352,123 @@ export function decideMockCashHandover(
       409
     );
   }
+  if (actor.role !== "SUPER_ADMIN" && handover.from_user_id === actor.id) {
+    throw new MockStoreError(
+      "SELF_CONFIRMATION_FORBIDDEN",
+      "নিজের জমা দেওয়া ক্যাশ হ্যান্ডওভার নিজেই অনুমোদন করা যাবে না।",
+      403
+    );
+  }
 
+  const prevStatus = handover.status;
   handover.status = decision;
+  handover.confirmed_by_user_id = actor.id;
   handover.confirmed_by_name = actor.name_bn;
   handover.confirmed_at = new Date().toISOString();
   if (notes) {
     handover.notes = handover.notes ? `${handover.notes} | ${notes}` : notes;
   }
 
+  if (decision === "CONFIRMED") {
+    const targetIds = new Set(handover.linked_collection_ids || []);
+    for (const entry of state.cashLedger) {
+      if (
+        !entry.handover_id &&
+        (targetIds.size > 0
+          ? targetIds.has(entry.id)
+          : entry.collector_user_id === handover.from_user_id)
+      ) {
+        entry.handover_id = handover.id;
+      }
+    }
+  }
+
+  const enriched = buildMockEnrichedHandover(state, handover);
   appendAudit(
     state,
     { type: actor.role, id: actor.id, name: actor.name_bn },
     `CASH_HANDOVER_${decision}`,
     "cash_handovers",
     handover.id,
-    { amount: handover.amount, from: handover.from_name_bn }
+    {
+      module: "FINANCE",
+      handover_code: enriched.handover_code,
+      previous_status: prevStatus,
+      new_status: decision,
+      expected_amount: handover.expected_amount ?? handover.amount,
+      actual_amount: handover.amount,
+      variance_amount: handover.variance_amount ?? 0,
+      from: handover.from_name_bn,
+      related_ticket_codes: enriched.linked_tickets_summary,
+    }
   );
   saveState(state);
-  return handover;
+  return enriched;
+}
+
+export function createMockCashAdjustment(
+  actor: AdminSessionUser,
+  input: { collector_user_id: string; collector_name_bn?: string; amount: number; notes: string }
+): CashLedgerEntry {
+  const state = loadState();
+  const knownCollector =
+    (state.users || []).find((u) => u.id === input.collector_user_id)?.full_name_bn ||
+    state.cashLedger.find((c) => c.collector_user_id === input.collector_user_id)
+      ?.collector_name_bn ||
+    input.collector_name_bn ||
+    input.collector_user_id;
+
+  const entry = appendMockCashLedgerEntry(state, {
+    collector_user_id: input.collector_user_id,
+    collector_name_bn: knownCollector,
+    payment_id: null,
+    tracking_code: "ADJUSTMENT",
+    entry_type: "ADJUSTMENT",
+    amount: input.amount,
+    notes: input.notes,
+    created_by_name: actor.name_bn,
+  });
+
+  appendAudit(
+    state,
+    { type: actor.role, id: actor.id, name: actor.name_bn },
+    "CASH_ADJUSTMENT_CREATED",
+    "cash_ledger",
+    entry.id,
+    {
+      module: "FINANCE",
+      receipt_no: entry.receipt_no,
+      collector_user_id: input.collector_user_id,
+      amount: input.amount,
+      notes: input.notes,
+    }
+  );
+  saveState(state);
+  return buildMockEnrichedCashLedgerEntry(state, entry);
+}
+
+function generateMockFinanceCode(
+  prefix: "DON" | "SPN" | "SPR" | "EXP" | "VCH" | "INC",
+  existing: Array<string | null | undefined>,
+  isoNow = new Date().toISOString()
+): string {
+  const yymmdd = isoNow.slice(2, 10).replace(/-/g, "");
+  const set = new Set(existing.filter(Boolean) as string[]);
+  for (let i = 0; i < 12; i++) {
+    const suffix = crypto.randomBytes(3).toString("hex").toUpperCase().slice(0, 5);
+    const candidate = `${prefix}-${yymmdd}-${suffix}`;
+    if (!set.has(candidate)) return candidate;
+  }
+  return `${prefix}-${yymmdd}-${Date.now().toString(36).toUpperCase().slice(-5)}`;
 }
 
 export function listMockDonations(): DonationRecord[] {
-  return loadState().donations;
+  return loadState().donations.map((d) => ({
+    ...d,
+    verification_status: d.verification_status ?? "VERIFIED",
+    donation_date: d.donation_date || d.created_at.slice(0, 10),
+    receipt_no: d.receipt_no ?? `DON-${d.id.slice(0, 6).toUpperCase()}`,
+  }));
 }
 
 export function createMockDonation(
@@ -2844,18 +3476,35 @@ export function createMockDonation(
   input: {
     donor_name: string;
     phone?: string;
+    address?: string;
+    donation_date?: string;
     category: "DONATION" | "SPONSORSHIP";
     method: Exclude<PaymentMethod, "SPONSORED">;
     amount: number;
     reference?: string;
+    supporting_doc_url?: string | null;
     notes?: string;
   }
 ): DonationRecord {
   const state = loadState();
+  const now = new Date().toISOString();
+  const isCash = input.method === "CASH";
   const record: DonationRecord = {
     id: crypto.randomUUID(),
     donor_name: input.donor_name,
     phone: input.phone || "",
+    address: input.address || "",
+    donation_date: input.donation_date || now.slice(0, 10),
+    receipt_no: generateMockFinanceCode(
+      "DON",
+      state.donations.map((d) => d.receipt_no),
+      now
+    ),
+    supporting_doc_url: input.supporting_doc_url ?? null,
+    verification_status: isCash ? "VERIFIED" : "PENDING",
+    verified_by_name: isCash ? actor.name_bn : null,
+    verified_at: isCash ? now : null,
+    rejection_reason: null,
     category: input.category,
     method: input.method,
     amount: input.amount,
@@ -2864,7 +3513,7 @@ export function createMockDonation(
     status: "ACTIVE",
     void_reason: null,
     recorded_by_name: actor.name_bn,
-    created_at: new Date().toISOString(),
+    created_at: now,
   };
 
   state.donations.unshift(record);
@@ -2874,10 +3523,55 @@ export function createMockDonation(
     "DONATION_RECORDED",
     "donations",
     record.id,
-    { donor_name: input.donor_name, category: input.category, amount: input.amount }
+    {
+      module: "FINANCE",
+      receipt_no: record.receipt_no,
+      donor_name: input.donor_name,
+      category: input.category,
+      method: input.method,
+      amount: input.amount,
+      verification_status: record.verification_status,
+    }
   );
   saveState(state);
   return record;
+}
+
+export function verifyMockDonation(
+  actor: AdminSessionUser,
+  id: string,
+  decision: "VERIFIED" | "REJECTED",
+  reason: string
+): DonationRecord {
+  const state = loadState();
+  const item = state.donations.find((d) => d.id === id);
+  if (!item) {
+    throw new MockStoreError("NOT_FOUND", "অনুদান রেকর্ডটি পাওয়া যায়নি।", 404);
+  }
+  const curStatus = item.verification_status ?? "VERIFIED";
+  if (curStatus !== "PENDING") {
+    throw new MockStoreError(
+      "ALREADY_PROCESSED",
+      "এই অনুদানটি ইতিপূর্বে যাচাই করা হয়েছে।",
+      409
+    );
+  }
+  const now = new Date().toISOString();
+  item.verification_status = decision;
+  item.verified_by_name = actor.name_bn;
+  item.verified_at = now;
+  item.rejection_reason = decision === "REJECTED" ? reason : null;
+
+  appendAudit(
+    state,
+    { type: actor.role, id: actor.id, name: actor.name_bn },
+    `DONATION_${decision}`,
+    "donations",
+    item.id,
+    { module: "FINANCE", amount: item.amount, reason: reason || null }
+  );
+  saveState(state);
+  return listMockDonations().find((d) => d.id === id)!;
 }
 
 export function voidMockDonation(
@@ -2898,53 +3592,438 @@ export function voidMockDonation(
     "DONATION_VOIDED",
     "donations",
     item.id,
-    { amount: item.amount, reason }
+    { module: "FINANCE", amount: item.amount, reason }
   );
   saveState(state);
   return item;
 }
 
+function computeMockSponsorshipRecord(sp: SponsorshipRecord): SponsorshipRecord {
+  const received = (sp.payments || [])
+    .filter((p) => p.verification_status === "VERIFIED")
+    .reduce((s, p) => s + p.amount, 0);
+  const pending = (sp.payments || [])
+    .filter((p) => p.verification_status === "PENDING")
+    .reduce((s, p) => s + p.amount, 0);
+  return {
+    ...sp,
+    received_amount: received,
+    pending_amount: pending,
+    outstanding_amount: Math.max(0, sp.committed_amount - received),
+  };
+}
+
+export function listMockSponsorships(): SponsorshipRecord[] {
+  const state = loadState();
+  ensurePhase3FinanceState(state);
+  return (state.sponsorships || []).map(computeMockSponsorshipRecord);
+}
+
+export function createMockSponsorship(
+  actor: AdminSessionUser,
+  input: {
+    sponsor_name: string;
+    contact_person?: string;
+    mobile?: string;
+    sponsorship_category?: string;
+    committed_amount: number;
+    sponsorship_date?: string;
+    agreement_doc_url?: string | null;
+    remarks?: string;
+  }
+): SponsorshipRecord {
+  const state = loadState();
+  ensurePhase3FinanceState(state);
+  const now = new Date().toISOString();
+  const code = generateMockFinanceCode(
+    "SPN",
+    (state.sponsorships || []).map((s) => s.sponsorship_code),
+    now
+  );
+  const record: SponsorshipRecord = {
+    id: crypto.randomUUID(),
+    sponsorship_code: code,
+    sponsor_name: input.sponsor_name,
+    contact_person: input.contact_person || "",
+    mobile: input.mobile || "",
+    sponsorship_category: input.sponsorship_category || "OTHER",
+    committed_amount: input.committed_amount,
+    received_amount: 0,
+    outstanding_amount: input.committed_amount,
+    pending_amount: 0,
+    sponsorship_date: input.sponsorship_date || now.slice(0, 10),
+    agreement_doc_url: input.agreement_doc_url ?? null,
+    remarks: input.remarks || "",
+    status: "ACTIVE",
+    void_reason: null,
+    recorded_by_name: actor.name_bn,
+    payments: [],
+    created_at: now,
+  };
+  state.sponsorships!.unshift(record);
+  appendAudit(
+    state,
+    { type: actor.role, id: actor.id, name: actor.name_bn },
+    "SPONSORSHIP_COMMITTED",
+    "sponsorships",
+    record.id,
+    {
+      module: "FINANCE",
+      sponsorship_code: code,
+      sponsor_name: input.sponsor_name,
+      committed_amount: input.committed_amount,
+    }
+  );
+  saveState(state);
+  return computeMockSponsorshipRecord(record);
+}
+
+export function addMockSponsorshipPayment(
+  actor: AdminSessionUser,
+  sponsorshipId: string,
+  input: {
+    amount: number;
+    method: Exclude<PaymentMethod, "SPONSORED">;
+    trx_reference?: string;
+    payment_date?: string;
+    supporting_doc_url?: string | null;
+    notes?: string;
+  }
+): SponsorshipRecord {
+  const state = loadState();
+  ensurePhase3FinanceState(state);
+  const sp = (state.sponsorships || []).find((s) => s.id === sponsorshipId);
+  if (!sp || sp.status === "VOID") {
+    throw new MockStoreError("NOT_FOUND", "স্পন্সরশিপ রেকর্ডটি পাওয়া যায়নি।", 404);
+  }
+  const now = new Date().toISOString();
+  const isCash = input.method === "CASH";
+  const allPayReceipts = (state.sponsorships || []).flatMap((s) =>
+    (s.payments || []).map((p) => p.receipt_no)
+  );
+  const pay: SponsorshipPaymentRecord = {
+    id: crypto.randomUUID(),
+    sponsorship_id: sp.id,
+    receipt_no: generateMockFinanceCode("SPR", allPayReceipts, now),
+    amount: input.amount,
+    method: input.method,
+    trx_reference: input.trx_reference || "",
+    payment_date: input.payment_date || now.slice(0, 10),
+    supporting_doc_url: input.supporting_doc_url ?? null,
+    verification_status: isCash ? "VERIFIED" : "PENDING",
+    received_by_name: actor.name_bn,
+    verified_by_name: isCash ? actor.name_bn : null,
+    verified_at: isCash ? now : null,
+    rejection_reason: null,
+    notes: input.notes || "",
+    created_at: now,
+  };
+  sp.payments = sp.payments || [];
+  sp.payments.unshift(pay);
+  appendAudit(
+    state,
+    { type: actor.role, id: actor.id, name: actor.name_bn },
+    "SPONSORSHIP_PAYMENT_RECORDED",
+    "sponsorship_payments",
+    pay.id,
+    {
+      module: "FINANCE",
+      sponsorship_code: sp.sponsorship_code,
+      receipt_no: pay.receipt_no,
+      amount: pay.amount,
+      verification_status: pay.verification_status,
+    }
+  );
+  saveState(state);
+  return computeMockSponsorshipRecord(sp);
+}
+
+export function verifyMockSponsorshipPayment(
+  actor: AdminSessionUser,
+  paymentId: string,
+  decision: "VERIFIED" | "REJECTED",
+  reason: string
+): SponsorshipRecord {
+  const state = loadState();
+  ensurePhase3FinanceState(state);
+  for (const sp of state.sponsorships || []) {
+    const pay = (sp.payments || []).find((p) => p.id === paymentId);
+    if (pay) {
+      if (pay.verification_status !== "PENDING") {
+        throw new MockStoreError("ALREADY_PROCESSED", "ইতিপূর্বে যাচাই করা হয়েছে।", 409);
+      }
+      pay.verification_status = decision;
+      pay.verified_by_name = actor.name_bn;
+      pay.verified_at = new Date().toISOString();
+      pay.rejection_reason = decision === "REJECTED" ? reason : null;
+      appendAudit(
+        state,
+        { type: actor.role, id: actor.id, name: actor.name_bn },
+        `SPONSORSHIP_PAYMENT_${decision}`,
+        "sponsorship_payments",
+        pay.id,
+        { module: "FINANCE", amount: pay.amount, reason: reason || null }
+      );
+      saveState(state);
+      return computeMockSponsorshipRecord(sp);
+    }
+  }
+  throw new MockStoreError("NOT_FOUND", "স্পন্সরশিপ পেমেন্ট পাওয়া যায়নি।", 404);
+}
+
+export function voidMockSponsorship(
+  actor: AdminSessionUser,
+  id: string,
+  reason: string
+): SponsorshipRecord {
+  const state = loadState();
+  ensurePhase3FinanceState(state);
+  const sp = (state.sponsorships || []).find((s) => s.id === id);
+  if (!sp) {
+    throw new MockStoreError("NOT_FOUND", "স্পন্সরশিপ রেকর্ডটি পাওয়া যায়নি।", 404);
+  }
+  sp.status = "VOID";
+  sp.void_reason = reason;
+  appendAudit(
+    state,
+    { type: actor.role, id: actor.id, name: actor.name_bn },
+    "SPONSORSHIP_VOIDED",
+    "sponsorships",
+    sp.id,
+    { module: "FINANCE", reason }
+  );
+  saveState(state);
+  return computeMockSponsorshipRecord(sp);
+}
+
+export function listMockExpenseCategories(): ExpenseCategoryRecord[] {
+  const state = loadState();
+  ensurePhase3FinanceState(state);
+  return (state.expenseCategories || [])
+    .slice()
+    .sort((a, b) => a.sort_order - b.sort_order);
+}
+
+export function upsertMockExpenseCategory(
+  actor: AdminSessionUser,
+  input: {
+    id?: string;
+    code: string;
+    parent_id?: string | null;
+    name_bn: string;
+    is_active?: boolean;
+    sort_order?: number;
+  }
+): ExpenseCategoryRecord {
+  const state = loadState();
+  ensurePhase3FinanceState(state);
+  const list = state.expenseCategories!;
+  if (input.id) {
+    const existing = list.find((c) => c.id === input.id);
+    if (!existing) {
+      throw new MockStoreError("NOT_FOUND", "ক্যাটাগরি পাওয়া যায়নি।", 404);
+    }
+    existing.name_bn = input.name_bn;
+    existing.is_active = input.is_active ?? existing.is_active;
+    existing.sort_order = input.sort_order ?? existing.sort_order;
+    saveState(state);
+    return existing;
+  }
+  if (list.some((c) => c.code.toUpperCase() === input.code.toUpperCase())) {
+    throw new MockStoreError("DUPLICATE_CODE", "এই ক্যাটাগরি কোড ইতিমধ্যেই আছে।", 409);
+  }
+  const created: ExpenseCategoryRecord = {
+    id: crypto.randomUUID(),
+    code: input.code.toUpperCase(),
+    parent_id: input.parent_id ?? null,
+    name_bn: input.name_bn,
+    is_active: input.is_active ?? true,
+    sort_order: input.sort_order ?? list.length + 1,
+  };
+  list.push(created);
+  appendAudit(
+    state,
+    { type: actor.role, id: actor.id, name: actor.name_bn },
+    "EXPENSE_CATEGORY_CREATED",
+    "expense_categories",
+    created.id,
+    { module: "FINANCE", code: created.code, name_bn: created.name_bn }
+  );
+  saveState(state);
+  return created;
+}
+
 export function listMockExpenses(): ExpenseRecord[] {
-  return loadState().expenses;
+  const state = loadState();
+  ensurePhase3FinanceState(state);
+  const catMap = new Map(
+    (state.expenseCategories || []).map((c) => [c.code, c.name_bn])
+  );
+  return state.expenses.map((e) => ({
+    ...e,
+    expense_code: e.expense_code ?? `EXP-${e.id.slice(0, 6).toUpperCase()}`,
+    expense_date: e.expense_date || e.created_at.slice(0, 10),
+    category_name_bn: e.category_name_bn || catMap.get(e.category) || e.category,
+    approval_status: e.approval_status ?? "APPROVED",
+    payment_method: e.payment_method || "CASH",
+    paid_to_vendor: e.paid_to_vendor || "",
+    subcategory_name: e.subcategory_name || "",
+  }));
 }
 
 export function createMockExpense(
   actor: AdminSessionUser,
   input: {
     category: ExpenseCategory;
+    category_id?: string | null;
+    subcategory_name?: string;
     title_bn: string;
     amount: number;
+    expense_date?: string;
+    payment_method?: string;
     paid_by: string;
+    paid_to_vendor?: string;
     voucher_no?: string;
+    reference_no?: string;
+    bill_attachment_url?: string | null;
     notes?: string;
   }
 ): ExpenseRecord {
   const state = loadState();
+  ensurePhase3FinanceState(state);
+  const now = new Date().toISOString();
+  const catObj = (state.expenseCategories || []).find(
+    (c) => c.code === input.category || c.id === input.category_id
+  );
   const record: ExpenseRecord = {
     id: crypto.randomUUID(),
-    category: input.category,
+    expense_code: generateMockFinanceCode(
+      "EXP",
+      state.expenses.map((e) => e.expense_code),
+      now
+    ),
+    expense_date: input.expense_date || now.slice(0, 10),
+    category: catObj?.code || input.category,
+    category_id: catObj?.id ?? input.category_id ?? null,
+    category_name_bn: catObj?.name_bn || input.category,
+    subcategory_name: input.subcategory_name || "",
+    payment_method: input.payment_method || "CASH",
+    paid_to_vendor: input.paid_to_vendor || "",
+    reference_no: input.reference_no || "",
+    bill_attachment_url: input.bill_attachment_url ?? null,
+    approval_status: "PENDING",
+    created_by_user_id: actor.id,
+    approved_by_user_id: null,
+    approved_by_name: null,
+    approved_at: null,
+    paid_at: null,
+    rejection_reason: null,
     title_bn: input.title_bn,
     amount: input.amount,
     paid_by: input.paid_by,
-    voucher_no: input.voucher_no || "",
+    voucher_no:
+      input.voucher_no ||
+      `${state.financialSettings?.voucher_prefix || "VCH"}-${now.slice(2, 10).replace(/-/g, "")}-${crypto.randomBytes(2).toString("hex").toUpperCase()}`,
     notes: input.notes || "",
     status: "ACTIVE",
     void_reason: null,
     recorded_by_name: actor.name_bn,
-    created_at: new Date().toISOString(),
+    created_at: now,
   };
 
   state.expenses.unshift(record);
   appendAudit(
     state,
     { type: actor.role, id: actor.id, name: actor.name_bn },
-    "EXPENSE_RECORDED",
+    "EXPENSE_CREATED",
     "expenses",
     record.id,
-    { title_bn: input.title_bn, category: input.category, amount: input.amount }
+    {
+      module: "FINANCE",
+      expense_code: record.expense_code,
+      title_bn: input.title_bn,
+      category: record.category,
+      amount: input.amount,
+      approval_status: "PENDING",
+    }
   );
   saveState(state);
   return record;
+}
+
+export function decideMockExpense(
+  actor: AdminSessionUser,
+  id: string,
+  decision: "APPROVED" | "REJECTED" | "PAID",
+  reason: string
+): ExpenseRecord {
+  const state = loadState();
+  ensurePhase3FinanceState(state);
+  const item = state.expenses.find((e) => e.id === id);
+  if (!item || item.status === "VOID") {
+    throw new MockStoreError("NOT_FOUND", "খরচের রেকর্ডটি পাওয়া যায়নি।", 404);
+  }
+  const cur = item.approval_status ?? "APPROVED";
+  if (
+    (decision === "APPROVED" || decision === "REJECTED") &&
+    cur !== "PENDING"
+  ) {
+    throw new MockStoreError(
+      "ALREADY_PROCESSED",
+      "এই খরচটি ইতিপূর্বে অনুমোদিত বা বাতিল হয়েছে।",
+      409
+    );
+  }
+  if (decision === "PAID" && cur !== "APPROVED") {
+    throw new MockStoreError(
+      "NOT_APPROVED",
+      "পরিশোধিত (PAID) চিহ্নিত করতে খরচটি পূর্বে অনুমোদিত (APPROVED) হতে হবে।",
+      400
+    );
+  }
+
+  const allowSelf = Boolean(state.financialSettings?.allow_self_expense_approval);
+  if (
+    (decision === "APPROVED" || decision === "REJECTED") &&
+    actor.role !== "SUPER_ADMIN" &&
+    !allowSelf &&
+    item.created_by_user_id === actor.id
+  ) {
+    throw new MockStoreError(
+      "SELF_APPROVAL_FORBIDDEN",
+      "নিজের তৈরি করা খরচ নিজেই অনুমোদন করা যাবে না।",
+      403
+    );
+  }
+
+  const now = new Date().toISOString();
+  item.approval_status = decision;
+  if (decision === "APPROVED" || decision === "REJECTED") {
+    item.approved_by_user_id = actor.id;
+    item.approved_by_name = actor.name_bn;
+    item.approved_at = now;
+    item.rejection_reason = decision === "REJECTED" ? reason : null;
+  } else if (decision === "PAID") {
+    item.paid_at = now;
+  }
+
+  appendAudit(
+    state,
+    { type: actor.role, id: actor.id, name: actor.name_bn },
+    `EXPENSE_${decision}`,
+    "expenses",
+    item.id,
+    {
+      module: "FINANCE",
+      expense_code: item.expense_code,
+      previous_status: cur,
+      new_status: decision,
+      amount: item.amount,
+      reason: reason || null,
+    }
+  );
+  saveState(state);
+  return listMockExpenses().find((e) => e.id === id)!;
 }
 
 export function voidMockExpense(
@@ -2965,10 +4044,153 @@ export function voidMockExpense(
     "EXPENSE_VOIDED",
     "expenses",
     item.id,
-    { amount: item.amount, reason }
+    { module: "FINANCE", amount: item.amount, reason }
   );
   saveState(state);
   return item;
+}
+
+export function listMockOtherIncomes(): OtherIncomeRecord[] {
+  const state = loadState();
+  ensurePhase3FinanceState(state);
+  return state.otherIncomes || [];
+}
+
+export function createMockOtherIncome(
+  actor: AdminSessionUser,
+  input: {
+    title_bn: string;
+    source_reference?: string;
+    amount: number;
+    method: Exclude<PaymentMethod, "SPONSORED">;
+    trx_reference?: string;
+    received_date?: string;
+    notes?: string;
+  }
+): OtherIncomeRecord {
+  const state = loadState();
+  ensurePhase3FinanceState(state);
+  const now = new Date().toISOString();
+  const isCash = input.method === "CASH";
+  const record: OtherIncomeRecord = {
+    id: crypto.randomUUID(),
+    income_code: generateMockFinanceCode(
+      "INC",
+      (state.otherIncomes || []).map((o) => o.income_code),
+      now
+    ),
+    title_bn: input.title_bn,
+    source_reference: input.source_reference || "",
+    amount: input.amount,
+    method: input.method,
+    trx_reference: input.trx_reference || "",
+    received_date: input.received_date || now.slice(0, 10),
+    verification_status: isCash ? "VERIFIED" : "PENDING",
+    notes: input.notes || "",
+    status: "ACTIVE",
+    void_reason: null,
+    created_by_name: actor.name_bn,
+    verified_by_name: isCash ? actor.name_bn : null,
+    verified_at: isCash ? now : null,
+    created_at: now,
+  };
+  state.otherIncomes!.unshift(record);
+  appendAudit(
+    state,
+    { type: actor.role, id: actor.id, name: actor.name_bn },
+    "OTHER_INCOME_CREATED",
+    "other_incomes",
+    record.id,
+    { module: "FINANCE", income_code: record.income_code, amount: record.amount }
+  );
+  saveState(state);
+  return record;
+}
+
+export function verifyMockOtherIncome(
+  actor: AdminSessionUser,
+  id: string,
+  decision: "VERIFIED" | "REJECTED",
+  reason?: string
+): OtherIncomeRecord {
+  const state = loadState();
+  ensurePhase3FinanceState(state);
+  const record = (state.otherIncomes || []).find((o) => o.id === id);
+  if (!record || record.status !== "ACTIVE") {
+    throw new MockStoreError("NOT_FOUND", "অন্যান্য আয় রেকর্ড পাওয়া যায়নি।", 404);
+  }
+  const now = new Date().toISOString();
+  record.verification_status = decision;
+  record.verified_by_name = actor.name_bn;
+  record.verified_at = now;
+  if (decision === "REJECTED" && reason) {
+    record.void_reason = reason;
+  }
+  appendAudit(
+    state,
+    { type: actor.role, id: actor.id, name: actor.name_bn },
+    decision === "VERIFIED" ? "OTHER_INCOME_VERIFIED" : "OTHER_INCOME_REJECTED",
+    "other_incomes",
+    record.id,
+    { module: "FINANCE", decision, reason: reason || null }
+  );
+  saveState(state);
+  return record;
+}
+
+export function voidMockOtherIncome(
+  actor: AdminSessionUser,
+  id: string,
+  reason: string
+): OtherIncomeRecord {
+  const state = loadState();
+  ensurePhase3FinanceState(state);
+  const record = (state.otherIncomes || []).find((o) => o.id === id);
+  if (!record) {
+    throw new MockStoreError("NOT_FOUND", "অন্যান্য আয় রেকর্ড পাওয়া যায়নি।", 404);
+  }
+  record.status = "VOID";
+  record.void_reason = reason;
+  appendAudit(
+    state,
+    { type: actor.role, id: actor.id, name: actor.name_bn },
+    "OTHER_INCOME_VOIDED",
+    "other_incomes",
+    record.id,
+    { module: "FINANCE", reason }
+  );
+  saveState(state);
+  return record;
+}
+
+export function getMockFinancialSettings(): FinancialSettingsRecord {
+  const state = loadState();
+  ensurePhase3FinanceState(state);
+  return state.financialSettings!;
+}
+
+export function updateMockFinancialSettings(
+  actor: AdminSessionUser,
+  patch: Partial<FinancialSettingsRecord>
+): FinancialSettingsRecord {
+  const state = loadState();
+  ensurePhase3FinanceState(state);
+  state.financialSettings = {
+    ...state.financialSettings!,
+    ...patch,
+    updated_by_name: actor.name_bn,
+    updated_at: new Date().toISOString(),
+  };
+  appendAudit(
+    state,
+    { type: actor.role, id: actor.id, name: actor.name_bn },
+    "FINANCIAL_SETTINGS_UPDATED",
+    "financial_settings",
+    null,
+    { module: "FINANCE", ...patch }
+  );
+  saveState(state);
+  return state.financialSettings!;
 }
 
 export function getMockPaperBookOverview(): {

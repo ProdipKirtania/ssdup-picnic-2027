@@ -40,7 +40,10 @@ export default async function AdminReportsPage() {
           </p>
         </div>
 
-        <ReportsCenter canSeeFinance={hasFinancialAccess(user)} />
+        <ReportsCenter
+          canSeeFinance={hasFinancialAccess(user)}
+          logoSrc={logoSrc}
+        />
       </div>
     </AdminShell>
   );

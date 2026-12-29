@@ -34,7 +34,8 @@ export async function POST(
       user,
       id,
       parsed.data.decision,
-      parsed.data.reason
+      parsed.data.reason,
+      parsed.data.checklist
     );
     return NextResponse.json({ payment }, { status: 200 });
   } catch (err) {

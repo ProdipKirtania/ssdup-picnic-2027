@@ -100,7 +100,10 @@ export async function POST(req: NextRequest) {
     }
 
     const pgMessage = extractErrorMessage(err);
-    if (pgMessage.includes("DUPLICATE_TRX_ID")) {
+    if (
+      pgMessage.includes("DUPLICATE_TRX_ID") ||
+      pgMessage.includes("idx_payments_unique_trx")
+    ) {
       return NextResponse.json(
         {
           error: "DUPLICATE_TRX_ID",

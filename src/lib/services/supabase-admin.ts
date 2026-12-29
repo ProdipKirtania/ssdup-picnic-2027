@@ -7,6 +7,7 @@ import {
   getActiveEventIdFromSupabase,
   resolveBuildingDisplayName,
 } from "@/lib/services/supabase-helpers";
+import { syncUnassignedSlotQrTokens } from "@/lib/services/ticket-service";
 import type {
   AdminDashboardSummary,
   AdminPaymentRecord,
@@ -18,7 +19,15 @@ import type {
   CollectorBalanceSummary,
   DonationRecord,
   ExpenseCategory,
+  ExpenseCategoryRecord,
   ExpenseRecord,
+  FinancialSettingsRecord,
+  OtherIncomeRecord,
+  PaymentLinkedTicketInfo,
+  PaymentVerificationChecklist,
+  PaymentVerificationLogItem,
+  SponsorshipPaymentRecord,
+  SponsorshipRecord,
   TicketBookRecord,
 } from "@/types/admin";
 import type {
@@ -124,6 +133,9 @@ export async function sbGetAdminDashboard(
     expensesRes,
     ledgerRes,
     handoversRes,
+    sponsorshipsRes,
+    sponsorshipPaysRes,
+    otherIncomesRes,
   ] = await Promise.all([
     supabase.from("registrations").select("*").eq("event_id", eventId),
     supabase.from("participants").select("*").eq("event_id", eventId),
@@ -141,16 +153,25 @@ export async function sbGetAdminDashboard(
       ? supabase.from("payments").select("amount, status").eq("event_id", eventId)
       : Promise.resolve({ data: [] }),
     includeFinance
-      ? supabase.from("donations").select("amount, status").eq("event_id", eventId)
+      ? supabase.from("donations").select("amount, status, category, verification_status").eq("event_id", eventId)
       : Promise.resolve({ data: [] }),
     includeFinance
-      ? supabase.from("expenses").select("amount, status").eq("event_id", eventId)
+      ? supabase.from("expenses").select("amount, status, approval_status").eq("event_id", eventId)
       : Promise.resolve({ data: [] }),
     includeFinance
       ? supabase.from("cash_ledger").select("amount").eq("event_id", eventId)
       : Promise.resolve({ data: [] }),
     includeFinance
       ? supabase.from("cash_handovers").select("amount, status").eq("event_id", eventId)
+      : Promise.resolve({ data: [] }),
+    includeFinance
+      ? supabase.from("sponsorships").select("id, committed_amount, status").eq("event_id", eventId)
+      : Promise.resolve({ data: [] }),
+    includeFinance
+      ? supabase.from("sponsorship_payments").select("sponsorship_id, amount, verification_status").eq("event_id", eventId)
+      : Promise.resolve({ data: [] }),
+    includeFinance
+      ? supabase.from("other_incomes").select("amount, status, verification_status").eq("event_id", eventId)
       : Promise.resolve({ data: [] }),
   ]);
 
@@ -208,12 +229,56 @@ export async function sbGetAdminDashboard(
     const pendingPayments = (paysRes.data || []).filter(
       (p) => p.status === "PENDING_VERIFICATION"
     );
-    const totalDonations = (donationsRes.data || [])
-      .filter((d) => d.status === "ACTIVE")
+    const activeDonations = (donationsRes.data || []).filter(
+      (d) =>
+        d.status === "ACTIVE" &&
+        (d.verification_status === "VERIFIED" || !d.verification_status)
+    );
+    const totalDonationsOnly = activeDonations
+      .filter((d) => d.category !== "SPONSORSHIP")
       .reduce((s, d) => s + Number(d.amount || 0), 0);
-    const totalExpenses = (expensesRes.data || [])
-      .filter((e) => e.status === "ACTIVE")
-      .reduce((s, e) => s + Number(e.amount || 0), 0);
+    const legacyDonationSponsorships = activeDonations
+      .filter((d) => d.category === "SPONSORSHIP")
+      .reduce((s, d) => s + Number(d.amount || 0), 0);
+    const activeSponsorships = (sponsorshipsRes?.data || []).filter(
+      (sp) => sp.status === "ACTIVE"
+    );
+    const activeSponsorIdSet = new Set(activeSponsorships.map((sp) => sp.id));
+    const totalSponsorshipCommitted = activeSponsorships.reduce(
+      (s, sp) => s + Number(sp.committed_amount || 0),
+      0
+    );
+    const dedicatedSponsorshipReceived = (sponsorshipPaysRes?.data || [])
+      .filter(
+        (p) =>
+          activeSponsorIdSet.has(p.sponsorship_id) &&
+          p.verification_status === "VERIFIED"
+      )
+      .reduce((s, p) => s + Number(p.amount || 0), 0);
+    const totalSponsorshipReceived =
+      dedicatedSponsorshipReceived + legacyDonationSponsorships;
+    const totalSponsorshipOutstanding = Math.max(
+      0,
+      totalSponsorshipCommitted - dedicatedSponsorshipReceived
+    );
+    const totalOtherIncome = (otherIncomesRes?.data || [])
+      .filter((o) => o.status === "ACTIVE" && o.verification_status === "VERIFIED")
+      .reduce((s, o) => s + Number(o.amount || 0), 0);
+    const totalDonations = totalDonationsOnly + totalSponsorshipReceived;
+    const approvedExpenses = (expensesRes.data || []).filter(
+      (e) =>
+        e.status === "ACTIVE" &&
+        (e.approval_status === "APPROVED" ||
+          e.approval_status === "PAID" ||
+          !e.approval_status)
+    );
+    const pendingExpenses = (expensesRes.data || []).filter(
+      (e) => e.status === "ACTIVE" && e.approval_status === "PENDING"
+    );
+    const totalExpenses = approvedExpenses.reduce(
+      (s, e) => s + Number(e.amount || 0),
+      0
+    );
     const totalCashCollected = (ledgerRes.data || []).reduce(
       (s, c) => s + Number(c.amount || 0),
       0
@@ -221,6 +286,11 @@ export async function sbGetAdminDashboard(
     const totalCashConfirmedHandover = (handoversRes.data || [])
       .filter((h) => h.status === "CONFIRMED")
       .reduce((s, h) => s + Number(h.amount || 0), 0);
+    const totalGrossIncome =
+      totalCollected +
+      totalDonationsOnly +
+      totalSponsorshipReceived +
+      totalOtherIncome;
 
     financialSummary = {
       total_ticket_expected: totalExpected,
@@ -232,8 +302,19 @@ export async function sbGetAdminDashboard(
         0
       ),
       total_donations: totalDonations,
+      total_donations_only: totalDonationsOnly,
+      total_sponsorship_committed: totalSponsorshipCommitted,
+      total_sponsorship_received: totalSponsorshipReceived,
+      total_sponsorship_outstanding: totalSponsorshipOutstanding,
+      total_other_income: totalOtherIncome,
+      total_gross_income: totalGrossIncome,
       total_expenses: totalExpenses,
-      net_surplus_deficit: totalCollected + totalDonations - totalExpenses,
+      total_pending_expenses_count: pendingExpenses.length,
+      total_pending_expenses_amount: pendingExpenses.reduce(
+        (s, e) => s + Number(e.amount || 0),
+        0
+      ),
+      net_surplus_deficit: totalGrossIncome - totalExpenses,
       total_cash_collected: totalCashCollected,
       total_cash_confirmed_handover: totalCashConfirmedHandover,
       total_cash_in_hand: totalCashCollected - totalCashConfirmedHandover,
@@ -429,7 +510,30 @@ export async function sbListAdminRegistrations(
           created_at: p.created_at,
         };
       }),
-      payments: regPays,
+      payments: regPays.map((pm) => ({
+        ...pm,
+        building_name_bn: resolveBuildingDisplayName(
+          bldMap,
+          fam.building_id,
+          fam.custom_building_name
+        ),
+        channel: reg.channel,
+        order_total_amount: options.includeFinance ? reg.total_amount : 0,
+        order_paid_amount: options.includeFinance ? reg.paid_amount : 0,
+        order_due_amount: options.includeFinance ? reg.due_amount : 0,
+        order_payment_status: reg.payment_status,
+        ticket_count: regParts.length,
+        linked_tickets: regParts.map((pt) => {
+          const inv = invMap.get(pt.id);
+          return {
+            participant_id: pt.id,
+            participant_name: pt.name,
+            ticket_serial: pt.ticket_serial ?? inv?.ticket_seq ?? 0,
+            ticket_code: pt.ticket_code ?? inv?.ticket_code ?? null,
+            ticket_inventory_status: inv?.inventory_status ?? undefined,
+          };
+        }),
+      })),
     });
     return acc;
   }, []);
@@ -501,6 +605,9 @@ export async function sbRegisterCommitteeFamily(
       amount: number;
       sender_phone?: string;
       trx_id?: string;
+      payment_date?: string;
+      payment_reference?: string;
+      screenshot_url?: string | null;
       notes?: string;
     };
   }
@@ -539,10 +646,29 @@ export async function sbRegisterCommitteeFamily(
       .from("payments")
       .select("id")
       .eq("event_id", eventId)
+      .eq("method", input.payment.method)
       .ilike("trx_id", normalizedTrx)
-      .neq("status", "VOID")
+      .not("status", "in", "(VOID,REJECTED)")
       .limit(1);
     if (existingTrx && existingTrx.length > 0) {
+      try {
+        await supabase.from("audit_logs").insert({
+          event_id: eventId,
+          actor_type: actor.role,
+          actor_id: actor.id,
+          action: "DUPLICATE_TRX_ATTEMPT",
+          entity_type: "payments",
+          details: {
+            module: "FINANCE",
+            method: input.payment.method,
+            trx_id: normalizedTrx,
+            channel: input.channel,
+            actor_name: actor.name_bn,
+          },
+        });
+      } catch {
+        // Non-blocking audit insert
+      }
       throw new MockStoreError(
         "DUPLICATE_TRX_ID",
         "এই ট্রানজেকশন আইডি (TrxID) ইতিপূর্বে ব্যবহৃত হয়েছে।",
@@ -658,6 +784,8 @@ export async function sbRegisterCommitteeFamily(
       ? "SOLD"
       : "RESERVED";
 
+  await syncUnassignedSlotQrTokens(supabase, eventId);
+
   const { error: invErr } = await supabase.rpc("reserve_or_assign_unified_tickets", {
     p_event_id: eventId,
     p_registration_id: regRow.id,
@@ -706,6 +834,11 @@ export async function sbRegisterCommitteeFamily(
         amount: input.payment.amount,
         sender_phone: input.payment.sender_phone ?? "",
         trx_id: normalizedTrx || null,
+        payment_date: input.payment.payment_date || now.slice(0, 10),
+        payment_reference: input.payment.payment_reference || "",
+        screenshot_url: input.payment.screenshot_url ?? null,
+        submitted_by_name: actor.name_bn,
+        created_by_user_id: actor.id.startsWith("env-") ? null : actor.id,
         status: instantPay ? "VERIFIED" : "PENDING_VERIFICATION",
         collected_by_user_id: actor.id.startsWith("env-") ? null : actor.id,
         collected_by_name: actor.name_bn,
@@ -885,6 +1018,9 @@ export async function sbRecordPaymentOnRegistration(
     amount: number;
     sender_phone?: string;
     trx_id?: string;
+    payment_date?: string;
+    payment_reference?: string;
+    screenshot_url?: string | null;
     notes?: string;
   }
 ): Promise<AdminRegistrationRecord> {
@@ -905,113 +1041,68 @@ export async function sbRecordPaymentOnRegistration(
   }
 
   const normalizedTrx = input.trx_id?.trim().toUpperCase() || "";
-  const isDigital =
-    input.method === "BKASH_PRA" ||
-    input.method === "NAGAD" ||
-    input.method === "ROCKET" ||
-    input.method === "BANK" ||
-    input.method === "OTHER";
+  const { data: rpcPayId, error: rpcErr } = await supabase.rpc(
+    "admin_record_payment_atomic",
+    {
+      p_registration_id: reg.id,
+      p_method: input.method,
+      p_amount: input.amount,
+      p_sender_phone: input.sender_phone ?? "",
+      p_trx_id: normalizedTrx || null,
+      p_payment_date: input.payment_date || new Date().toISOString().slice(0, 10),
+      p_payment_reference: input.payment_reference ?? "",
+      p_screenshot_url: input.screenshot_url ?? null,
+      p_notes: input.notes ?? "",
+      p_actor_type: actor.role,
+      p_actor_id: actor.id,
+      p_actor_name: actor.name_bn,
+    }
+  );
 
-  if (isDigital && normalizedTrx) {
-    const { data: dup } = await supabase
-      .from("payments")
-      .select("id")
-      .eq("event_id", reg.event_id)
-      .ilike("trx_id", normalizedTrx)
-      .neq("status", "VOID")
-      .limit(1);
-    if (dup && dup.length > 0) {
+  if (rpcErr) {
+    const msg = extractErrorMessage(rpcErr);
+    if (msg.includes("DUPLICATE_TRX_ID") || msg.includes("idx_payments_unique_trx")) {
+      try {
+        await supabase.from("audit_logs").insert({
+          event_id: reg.event_id,
+          actor_type: actor.role,
+          actor_id: actor.id,
+          action: "DUPLICATE_TRX_ATTEMPT",
+          entity_type: "payments",
+          details: {
+            module: "FINANCE",
+            registration_id: reg.id,
+            method: input.method,
+            trx_id: normalizedTrx,
+            actor_name: actor.name_bn,
+          },
+        });
+      } catch {
+        // Non-blocking audit insert
+      }
       throw new MockStoreError(
         "DUPLICATE_TRX_ID",
         "এই ট্রানজেকশন আইডি (TrxID) ইতিপূর্বে ব্যবহৃত হয়েছে।",
         409
       );
     }
+    if (msg.includes("INVENTORY_EXHAUSTED_MANUAL_REFUND")) {
+      throw new MockStoreError(
+        "INVENTORY_EXHAUSTED_MANUAL_REFUND",
+        "রিজার্ভেশন মেয়াদ উত্তীর্ণ হয়েছে এবং ৫০০-টিকিটের কোটা পূর্ণ। অনুগ্রহ করে ম্যানুয়ালি রিফান্ড করুন।",
+        409
+      );
+    }
+    throw rpcErr;
   }
 
-  const now = new Date().toISOString();
-  const isInstant = input.method === "CASH" || input.method === "SPONSORED";
-  const { data: payRow, error: payErr } = await supabase
-    .from("payments")
-    .insert({
-      event_id: reg.event_id,
-      registration_id: reg.id,
-      family_id: reg.family_id,
-      method: input.method,
-      amount: input.amount,
-      sender_phone: input.sender_phone ?? "",
-      trx_id: normalizedTrx || null,
-      status: isInstant ? "VERIFIED" : "PENDING_VERIFICATION",
-      collected_by_user_id: actor.id.startsWith("env-") ? null : actor.id,
-      collected_by_name: actor.name_bn,
-      verified_by_name: isInstant ? actor.name_bn : null,
-      verified_at: isInstant ? now : null,
-      notes: input.notes ?? "",
-    })
-    .select("id")
-    .single();
-  if (payErr || !payRow) throw payErr || new Error("Payment insert failed");
+  void rpcPayId;
 
   const { data: fam } = await supabase
     .from("families")
     .select("tracking_code")
     .eq("id", reg.family_id)
     .single();
-
-  if (input.method === "CASH") {
-    await supabase.from("cash_ledger").insert({
-      event_id: reg.event_id,
-      collector_user_id: actor.id,
-      collector_name_bn: actor.name_bn,
-      payment_id: payRow.id,
-      entry_type: "COLLECTION",
-      amount: input.amount,
-      notes: `বকেয়া/অতিরিক্ত নগদ সংগ্রহ (${fam?.tracking_code || ""})`,
-    });
-  }
-
-  await recalculateSupabaseRegistrationTotals(supabase, reg.id, reg.event_id);
-  const { data: refreshed } = await supabase
-    .from("registrations")
-    .select("registration_status, payment_status")
-    .eq("id", reg.id)
-    .single();
-
-  if (
-    isInstant &&
-    refreshed &&
-    (refreshed.registration_status === "CONFIRMED" ||
-      refreshed.payment_status === "PAID" ||
-      refreshed.payment_status === "FREE")
-  ) {
-    const { error: confErr } = await supabase.rpc("admin_confirm_tickets_on_sale", {
-      p_registration_id: reg.id,
-      p_actor_type: actor.role,
-      p_actor_id: actor.id,
-      p_actor_name: actor.name_bn,
-    });
-    if (confErr) {
-      if (extractErrorMessage(confErr).includes("INVENTORY_EXHAUSTED_MANUAL_REFUND")) {
-        throw new MockStoreError(
-          "INVENTORY_EXHAUSTED_MANUAL_REFUND",
-          "রিজার্ভেশন মেয়াদ উত্তীর্ণ হয়েছে এবং ৫০০-টিকিটের কোটা পূর্ণ। অনুগ্রহ করে ম্যানুয়ালি রিফান্ড করুন।",
-          409
-        );
-      }
-      throw confErr;
-    }
-  }
-
-  await supabase.from("audit_logs").insert({
-    event_id: reg.event_id,
-    actor_type: actor.role,
-    actor_id: actor.id,
-    action: "PAYMENT_RECORDED",
-    entity_type: "payments",
-    entity_id: payRow.id,
-    details: { tracking_code: fam?.tracking_code, method: input.method, amount: input.amount },
-  });
-
   const list = await sbListAdminRegistrations(supabase, {
     query: fam?.tracking_code,
     includeFinance: true,
@@ -1032,43 +1123,110 @@ export async function sbListPayments(
   if (statusFilter && statusFilter !== "ALL") {
     q = q.eq("status", statusFilter);
   }
-  const [paysRes, famsRes, partsRes] = await Promise.all([
-    q,
-    supabase.from("families").select("id, tracking_code, primary_phone").eq("event_id", eventId),
-    supabase
-      .from("participants")
-      .select("registration_id, name, member_order")
-      .eq("event_id", eventId)
-      .order("member_order", { ascending: true }),
-  ]);
+  const [paysRes, famsRes, regsRes, partsRes, invRes, bldsRes, verifsRes] =
+    await Promise.all([
+      q,
+      supabase
+        .from("families")
+        .select("id, tracking_code, primary_phone, building_id, custom_building_name")
+        .eq("event_id", eventId),
+      supabase
+        .from("registrations")
+        .select("id, channel, total_amount, paid_amount, due_amount, payment_status")
+        .eq("event_id", eventId),
+      supabase
+        .from("participants")
+        .select("id, registration_id, name, member_order, ticket_serial, ticket_code")
+        .eq("event_id", eventId)
+        .order("member_order", { ascending: true }),
+      supabase
+        .from("ticket_inventory")
+        .select("participant_id, ticket_seq, ticket_code, inventory_status")
+        .eq("event_id", eventId),
+      supabase
+        .from("buildings")
+        .select("id, name_bn, is_other")
+        .eq("event_id", eventId),
+      supabase
+        .from("payment_verifications")
+        .select("id, payment_id, decision, reason, checklist_json, verified_by_name, created_at")
+        .eq("event_id", eventId)
+        .order("created_at", { ascending: false }),
+    ]);
 
   const famMap = new Map((famsRes.data || []).map((f) => [f.id, f]));
-  const firstPartByReg = new Map<string, string>();
+  const regMap = new Map((regsRes.data || []).map((r) => [r.id, r]));
+  const bldMap = new Map((bldsRes.data || []).map((b) => [b.id, b]));
+  const invMap = new Map((invRes.data || []).map((i) => [i.participant_id, i]));
+
+  const partsByReg = new Map<string, PaymentLinkedTicketInfo[]>();
   for (const p of partsRes.data || []) {
-    if (!firstPartByReg.has(p.registration_id)) {
-      firstPartByReg.set(p.registration_id, p.name);
-    }
+    const arr = partsByReg.get(p.registration_id) || [];
+    const inv = invMap.get(p.id);
+    arr.push({
+      participant_id: p.id,
+      participant_name: p.name,
+      ticket_serial: p.ticket_serial ?? inv?.ticket_seq ?? 0,
+      ticket_code: p.ticket_code ?? inv?.ticket_code ?? null,
+      ticket_inventory_status: inv?.inventory_status ?? undefined,
+    });
+    partsByReg.set(p.registration_id, arr);
+  }
+
+  const verifsByPay = new Map<string, PaymentVerificationLogItem[]>();
+  for (const v of verifsRes.data || []) {
+    const arr = verifsByPay.get(v.payment_id) || [];
+    arr.push({
+      id: v.id,
+      decision: v.decision,
+      reason: v.reason,
+      checklist_json: (v.checklist_json as PaymentVerificationChecklist) || null,
+      verified_by_name: v.verified_by_name,
+      created_at: v.created_at,
+    });
+    verifsByPay.set(v.payment_id, arr);
   }
 
   return (paysRes.data || []).map((p) => {
     const fam = famMap.get(p.family_id);
+    const reg = regMap.get(p.registration_id);
+    const linkedTickets = partsByReg.get(p.registration_id) || [];
+    const verifHistory = verifsByPay.get(p.id) || [];
     return {
       id: p.id,
       registration_id: p.registration_id,
       family_id: p.family_id,
       tracking_code: fam?.tracking_code || "",
-      primary_name: firstPartByReg.get(p.registration_id) || "",
+      primary_name: linkedTickets[0]?.participant_name || "",
       primary_phone: fam?.primary_phone || "",
+      building_name_bn: fam
+        ? resolveBuildingDisplayName(bldMap, fam.building_id, fam.custom_building_name)
+        : "উল্লেখ নেই",
+      channel: reg?.channel,
+      order_total_amount: Number(reg?.total_amount ?? 0),
+      order_paid_amount: Number(reg?.paid_amount ?? 0),
+      order_due_amount: Number(reg?.due_amount ?? 0),
+      order_payment_status: reg?.payment_status,
+      ticket_count: linkedTickets.length,
+      linked_tickets: linkedTickets,
       method: p.method,
       amount: p.amount,
       sender_phone: p.sender_phone || "",
       trx_id: p.trx_id || "",
+      payment_date: p.payment_date || String(p.created_at).slice(0, 10),
+      receipt_no: p.receipt_no ?? null,
+      payment_reference: p.payment_reference ?? "",
+      screenshot_url: p.screenshot_url ?? null,
+      submitted_by_name:
+        p.submitted_by_name ?? p.collected_by_name ?? linkedTickets[0]?.participant_name ?? null,
       status: p.status,
       collected_by_user_id: p.collected_by_user_id,
       collected_by_name: p.collected_by_name,
       verified_by_name: p.verified_by_name,
       verified_at: p.verified_at,
       rejection_reason: p.rejection_reason,
+      verification_checklist: verifHistory[0]?.checklist_json ?? null,
+      verification_history: verifHistory,
       notes: p.notes,
       created_at: p.created_at,
     };
@@ -1080,86 +1238,47 @@ export async function sbVerifyPayment(
   actor: AdminSessionUser,
   paymentId: string,
   decision: "VERIFIED" | "REJECTED",
-  reason: string
+  reason: string,
+  checklist?: PaymentVerificationChecklist
 ): Promise<AdminPaymentRecord> {
-  const { data: payment, error } = await supabase
-    .from("payments")
-    .select("*")
-    .eq("id", paymentId)
-    .single();
-  if (error || !payment) {
-    throw new MockStoreError("NOT_FOUND", "পেমেন্ট রেকর্ডটি পাওয়া যায়নি।", 404);
-  }
-  if (payment.status !== "PENDING_VERIFICATION") {
-    throw new MockStoreError(
-      "ALREADY_PROCESSED",
-      "এই পেমেন্টটি ইতিপূর্বে যাচাই বা নিষ্পত্তি করা হয়েছে।",
-      409
-    );
-  }
-
-  const now = new Date().toISOString();
-  await supabase
-    .from("payments")
-    .update({
-      status: decision,
-      verified_by_name: actor.name_bn,
-      verified_at: now,
-      rejection_reason: decision === "REJECTED" ? reason : null,
-      updated_at: now,
-    })
-    .eq("id", paymentId);
-
-  await supabase.from("payment_verifications").insert({
-    event_id: payment.event_id,
-    payment_id: paymentId,
-    decision,
-    reason: reason || null,
-    verified_by_user_id: actor.id.startsWith("env-") ? null : actor.id,
-    verified_by_name: actor.name_bn,
+  const { error: rpcErr } = await supabase.rpc("admin_verify_payment_atomic", {
+    p_payment_id: paymentId,
+    p_decision: decision,
+    p_reason: reason || "",
+    p_checklist: checklist ?? {},
+    p_actor_type: actor.role,
+    p_actor_id: actor.id,
+    p_actor_name: actor.name_bn,
   });
 
-  await recalculateSupabaseRegistrationTotals(supabase, payment.registration_id, payment.event_id);
-  const { data: reg } = await supabase
-    .from("registrations")
-    .select("registration_status, payment_status")
-    .eq("id", payment.registration_id)
-    .single();
-
-  if (
-    decision === "VERIFIED" &&
-    reg &&
-    (reg.registration_status === "CONFIRMED" ||
-      reg.payment_status === "PAID" ||
-      reg.payment_status === "FREE")
-  ) {
-    const { error: confErr } = await supabase.rpc("admin_confirm_tickets_on_sale", {
-      p_registration_id: payment.registration_id,
-      p_actor_type: actor.role,
-      p_actor_id: actor.id,
-      p_actor_name: actor.name_bn,
-    });
-    if (confErr) {
-      if (extractErrorMessage(confErr).includes("INVENTORY_EXHAUSTED_MANUAL_REFUND")) {
-        throw new MockStoreError(
-          "INVENTORY_EXHAUSTED_MANUAL_REFUND",
-          "রিজার্ভেশন মেয়াদ উত্তীর্ণ হয়েছে এবং ৫০০-টিকিটের কোটা পূর্ণ। অনুগ্রহ করে ম্যানুয়ালি রিফান্ড করুন।",
-          409
-        );
-      }
-      throw confErr;
+  if (rpcErr) {
+    const msg = extractErrorMessage(rpcErr);
+    if (msg.includes("PAYMENT_NOT_FOUND")) {
+      throw new MockStoreError("NOT_FOUND", "পেমেন্ট রেকর্ডটি পাওয়া যায়নি।", 404);
     }
+    if (msg.includes("ALREADY_PROCESSED")) {
+      throw new MockStoreError(
+        "ALREADY_PROCESSED",
+        "এই পেমেন্টটি ইতিপূর্বে যাচাই বা নিষ্পত্তি করা হয়েছে।",
+        409
+      );
+    }
+    if (msg.includes("DUPLICATE_TRX_ID")) {
+      throw new MockStoreError(
+        "DUPLICATE_TRX_ID",
+        "এই ট্রানজেকশন আইডি (TrxID) ইতিপূর্বে অন্য অনুমোদিত পেমেন্টে ব্যবহৃত হয়েছে।",
+        409
+      );
+    }
+    if (msg.includes("INVENTORY_EXHAUSTED_MANUAL_REFUND")) {
+      throw new MockStoreError(
+        "INVENTORY_EXHAUSTED_MANUAL_REFUND",
+        "রিজার্ভেশন মেয়াদ উত্তীর্ণ হয়েছে এবং ৫০০-টিকিটের কোটা পূর্ণ। অনুগ্রহ করে ম্যানুয়ালি রিফান্ড করুন।",
+        409
+      );
+    }
+    throw rpcErr;
   }
-
-  await supabase.from("audit_logs").insert({
-    event_id: payment.event_id,
-    actor_type: actor.role,
-    actor_id: actor.id,
-    action: `PAYMENT_${decision}`,
-    entity_type: "payments",
-    entity_id: paymentId,
-    details: { trx_id: payment.trx_id, amount: payment.amount, decision, reason: reason || null },
-  });
 
   const all = await sbListPayments(supabase, "ALL");
   return all.find((p) => p.id === paymentId)!;
@@ -1240,38 +1359,100 @@ export async function sbReverseOrVoidPayment(
   return all.find((p) => p.id === paymentId)!;
 }
 
-export async function sbGetCashLedgerData(supabase: SupabaseClient): Promise<{
+export async function sbGetCashLedgerData(
+  supabase: SupabaseClient,
+  scopeCollectorUserId?: string
+): Promise<{
   entries: CashLedgerEntry[];
   handovers: CashHandoverRecord[];
   collectorBalances: CollectorBalanceSummary[];
+  is_scoped_to_self?: boolean;
 }> {
   const eventId = await getActiveEventIdFromSupabase(supabase);
-  const [ledgerRes, handoversRes, paysRes, famsRes] = await Promise.all([
-    supabase
-      .from("cash_ledger")
-      .select("*")
-      .eq("event_id", eventId)
-      .order("created_at", { ascending: false }),
-    supabase
-      .from("cash_handovers")
-      .select("*")
-      .eq("event_id", eventId)
-      .order("created_at", { ascending: false }),
-    supabase.from("payments").select("id, family_id").eq("event_id", eventId),
-    supabase.from("families").select("id, tracking_code").eq("event_id", eventId),
-  ]);
 
-  const payFam = new Map((paysRes.data || []).map((p) => [p.id, p.family_id]));
-  const famTrack = new Map((famsRes.data || []).map((f) => [f.id, f.tracking_code]));
+  let ledgerQuery = supabase
+    .from("cash_ledger")
+    .select("*")
+    .eq("event_id", eventId)
+    .order("created_at", { ascending: false });
+  let handoverQuery = supabase
+    .from("cash_handovers")
+    .select("*")
+    .eq("event_id", eventId)
+    .order("created_at", { ascending: false });
+
+  if (scopeCollectorUserId) {
+    ledgerQuery = ledgerQuery.eq("collector_user_id", scopeCollectorUserId);
+    handoverQuery = handoverQuery.eq("from_user_id", scopeCollectorUserId);
+  }
+
+  const [ledgerRes, handoversRes, paysRes, famsRes, partsRes, invRes, bldsRes] =
+    await Promise.all([
+      ledgerQuery,
+      handoverQuery,
+      supabase
+        .from("payments")
+        .select("id, registration_id, family_id, receipt_no")
+        .eq("event_id", eventId),
+      supabase
+        .from("families")
+        .select("id, tracking_code, building_id, custom_building_name")
+        .eq("event_id", eventId),
+      supabase
+        .from("participants")
+        .select("id, registration_id, name, member_order, ticket_serial, ticket_code")
+        .eq("event_id", eventId)
+        .order("member_order", { ascending: true }),
+      supabase
+        .from("ticket_inventory")
+        .select("participant_id, ticket_seq, ticket_code, inventory_status")
+        .eq("event_id", eventId),
+      supabase
+        .from("buildings")
+        .select("id, name_bn, is_other")
+        .eq("event_id", eventId),
+    ]);
+
+  const payMap = new Map((paysRes.data || []).map((p) => [p.id, p]));
+  const famMap = new Map((famsRes.data || []).map((f) => [f.id, f]));
+  const bldMap = new Map((bldsRes.data || []).map((b) => [b.id, b]));
+  const invMap = new Map((invRes.data || []).map((i) => [i.participant_id, i]));
+
+  const partsByReg = new Map<string, PaymentLinkedTicketInfo[]>();
+  for (const pt of partsRes.data || []) {
+    const arr = partsByReg.get(pt.registration_id) || [];
+    const inv = invMap.get(pt.id);
+    arr.push({
+      participant_id: pt.id,
+      participant_name: pt.name,
+      ticket_serial: pt.ticket_serial ?? inv?.ticket_seq ?? 0,
+      ticket_code: pt.ticket_code ?? inv?.ticket_code ?? null,
+      ticket_inventory_status: inv?.inventory_status ?? undefined,
+    });
+    partsByReg.set(pt.registration_id, arr);
+  }
 
   const entries: CashLedgerEntry[] = (ledgerRes.data || []).map((c) => {
-    const fId = c.payment_id ? payFam.get(c.payment_id) : undefined;
+    const pay = c.payment_id ? payMap.get(c.payment_id) : undefined;
+    const fam = pay ? famMap.get(pay.family_id) : undefined;
+    const linked = pay ? partsByReg.get(pay.registration_id) || [] : [];
     return {
       id: c.id,
       collector_user_id: c.collector_user_id,
       collector_name_bn: c.collector_name_bn,
       payment_id: c.payment_id,
-      tracking_code: (fId ? famTrack.get(fId) : undefined) || "ADJUSTMENT",
+      tracking_code: fam?.tracking_code || "ADJUSTMENT",
+      receipt_no: pay?.receipt_no || c.receipt_no || null,
+      collection_date: c.collection_date || String(c.created_at).slice(0, 10),
+      handover_id: c.handover_id ?? null,
+      order_id: pay?.registration_id ?? null,
+      building_name_bn: fam
+        ? resolveBuildingDisplayName(bldMap, fam.building_id, fam.custom_building_name)
+        : "—",
+      primary_name: linked[0]?.participant_name || "",
+      ticket_count: linked.length,
+      linked_tickets: linked,
+      created_by_name: c.created_by_name ?? c.collector_name_bn,
       entry_type: c.entry_type,
       amount: c.amount,
       notes: c.notes || "",
@@ -1279,77 +1460,159 @@ export async function sbGetCashLedgerData(supabase: SupabaseClient): Promise<{
     };
   });
 
-  const handovers: CashHandoverRecord[] = (handoversRes.data || []) as CashHandoverRecord[];
+  const entryMap = new Map(entries.map((e) => [e.id, e]));
+  const handovers: CashHandoverRecord[] = (handoversRes.data || []).map((h) => {
+    const linkedIds = Array.isArray(h.linked_collection_ids)
+      ? (h.linked_collection_ids as string[])
+      : [];
+    const ticketCodes = new Set<string>();
+    for (const e of entries) {
+      if (e.handover_id === h.id || linkedIds.includes(e.id)) {
+        for (const lt of e.linked_tickets || []) {
+          if (lt.ticket_code) ticketCodes.add(lt.ticket_code);
+        }
+      }
+    }
+    for (const cid of linkedIds) {
+      const e = entryMap.get(cid);
+      if (e) {
+        for (const lt of e.linked_tickets || []) {
+          if (lt.ticket_code) ticketCodes.add(lt.ticket_code);
+        }
+      }
+    }
+    return {
+      ...(h as CashHandoverRecord),
+      expected_amount: Number(h.expected_amount ?? h.amount),
+      variance_amount: Number(h.variance_amount ?? 0),
+      variance_reason: h.variance_reason ?? "",
+      linked_collection_ids: linkedIds,
+      linked_tickets_summary: Array.from(ticketCodes).sort(),
+    };
+  });
 
   const map = new Map<string, CollectorBalanceSummary>();
   for (const e of entries) {
     const cur = map.get(e.collector_user_id) || {
       collector_user_id: e.collector_user_id,
       collector_name_bn: e.collector_name_bn,
+      opening_balance: 0,
       total_collected: 0,
+      approved_adjustments: 0,
       total_handed_over_confirmed: 0,
       pending_handover: 0,
+      unreconciled_collected: 0,
+      unreconciled_count: 0,
       cash_in_hand: 0,
+      closing_balance: 0,
     };
-    cur.total_collected += Number(e.amount || 0);
+    if (e.entry_type === "ADJUSTMENT") {
+      cur.approved_adjustments = (cur.approved_adjustments || 0) + Number(e.amount || 0);
+    } else {
+      cur.total_collected += Number(e.amount || 0);
+    }
+    if (!e.handover_id) {
+      cur.unreconciled_collected =
+        (cur.unreconciled_collected || 0) + Number(e.amount || 0);
+      cur.unreconciled_count = (cur.unreconciled_count || 0) + 1;
+    }
     map.set(e.collector_user_id, cur);
   }
   for (const h of handovers) {
     const cur = map.get(h.from_user_id) || {
       collector_user_id: h.from_user_id,
       collector_name_bn: h.from_name_bn,
+      opening_balance: 0,
       total_collected: 0,
+      approved_adjustments: 0,
       total_handed_over_confirmed: 0,
       pending_handover: 0,
+      unreconciled_collected: 0,
+      unreconciled_count: 0,
       cash_in_hand: 0,
+      closing_balance: 0,
     };
     if (h.status === "CONFIRMED") cur.total_handed_over_confirmed += Number(h.amount || 0);
     else if (h.status === "PENDING") cur.pending_handover += Number(h.amount || 0);
     map.set(h.from_user_id, cur);
   }
   for (const v of map.values()) {
-    v.cash_in_hand = v.total_collected - v.total_handed_over_confirmed;
+    const closing =
+      (v.opening_balance || 0) +
+      v.total_collected +
+      (v.approved_adjustments || 0) -
+      v.total_handed_over_confirmed;
+    v.cash_in_hand = closing;
+    v.closing_balance = closing;
   }
 
   return {
     entries,
     handovers,
     collectorBalances: Array.from(map.values()),
+    is_scoped_to_self: Boolean(scopeCollectorUserId),
   };
 }
 
 export async function sbCreateCashHandover(
   supabase: SupabaseClient,
   actor: AdminSessionUser,
-  input: { to_name_bn: string; amount: number; notes?: string }
+  input: {
+    to_name_bn: string;
+    amount: number;
+    variance_reason?: string;
+    period_start?: string;
+    period_end?: string;
+    supporting_doc_url?: string | null;
+    notes?: string;
+  }
 ): Promise<CashHandoverRecord> {
   const eventId = await getActiveEventIdFromSupabase(supabase);
-  const { data, error } = await supabase
-    .from("cash_handovers")
-    .insert({
-      event_id: eventId,
-      from_user_id: actor.id,
-      from_name_bn: actor.name_bn,
-      to_name_bn: input.to_name_bn,
-      amount: input.amount,
-      status: "PENDING",
-      notes: input.notes ?? "",
-    })
-    .select("*")
-    .single();
-  if (error || !data) throw error;
+  const { data: rpcId, error: rpcErr } = await supabase.rpc(
+    "admin_create_cash_handover_atomic",
+    {
+      p_event_id: eventId,
+      p_from_user_id: actor.id,
+      p_from_name_bn: actor.name_bn,
+      p_to_name_bn: input.to_name_bn,
+      p_actual_amount: input.amount,
+      p_variance_reason: input.variance_reason || "",
+      p_period_start: input.period_start || null,
+      p_period_end: input.period_end || null,
+      p_supporting_doc_url: input.supporting_doc_url || null,
+      p_notes: input.notes || "",
+      p_actor_type: actor.role,
+    }
+  );
 
-  await supabase.from("audit_logs").insert({
-    event_id: eventId,
-    actor_type: actor.role,
-    actor_id: actor.id,
-    action: "CASH_HANDOVER_SUBMITTED",
-    entity_type: "cash_handovers",
-    entity_id: data.id,
-    details: { amount: input.amount, to: input.to_name_bn },
-  });
+  if (rpcErr) {
+    const msg = extractErrorMessage(rpcErr);
+    if (msg.includes("PENDING_HANDOVER_EXISTS")) {
+      throw new MockStoreError(
+        "PENDING_HANDOVER_EXISTS",
+        "আপনার একটি হ্যান্ডওভার অনুরোধ ইতিমধ্যেই যাচাইয়ের অপেক্ষায় রয়েছে। সেটি নিষ্পত্তি না হওয়া পর্যন্ত নতুন অনুরোধ পাঠানো যাবে না।",
+        409
+      );
+    }
+    if (msg.includes("NO_UNRECONCILED_CASH")) {
+      throw new MockStoreError(
+        "NO_UNRECONCILED_CASH",
+        "আপনার হাতে হ্যান্ডওভার করার মতো কোনো অমীমাংসিত নগদ সংগ্রহ নেই।",
+        400
+      );
+    }
+    if (msg.includes("VARIANCE_REASON_REQUIRED")) {
+      throw new MockStoreError(
+        "VARIANCE_REASON_REQUIRED",
+        "প্রত্যাশিত ও প্রকৃত জমার মধ্যে পার্থক্য থাকলে কারণ উল্লেখ করুন।",
+        400
+      );
+    }
+    throw rpcErr;
+  }
 
-  return data as CashHandoverRecord;
+  const all = await sbGetCashLedgerData(supabase, actor.id);
+  return all.handovers.find((h) => h.id === rpcId) || all.handovers[0];
 }
 
 export async function sbDecideCashHandover(
@@ -1359,43 +1622,92 @@ export async function sbDecideCashHandover(
   decision: "CONFIRMED" | "REJECTED",
   notes?: string
 ): Promise<CashHandoverRecord> {
-  const { data: h, error } = await supabase
-    .from("cash_handovers")
-    .select("*")
-    .eq("id", handoverId)
-    .single();
-  if (error || !h) {
-    throw new MockStoreError("NOT_FOUND", "হ্যান্ডওভার রেকর্ড পাওয়া যায়নি।", 404);
-  }
-  if (h.status !== "PENDING") {
-    throw new MockStoreError("ALREADY_DECIDED", "এই হ্যান্ডওভারটি ইতিপূর্বে নিষ্পত্তি হয়েছে।", 409);
+  const { data: rpcId, error: rpcErr } = await supabase.rpc(
+    "admin_decide_cash_handover_atomic",
+    {
+      p_handover_id: handoverId,
+      p_decision: decision,
+      p_notes: notes || "",
+      p_actor_type: actor.role,
+      p_actor_id: actor.id,
+      p_actor_name: actor.name_bn,
+    }
+  );
+
+  if (rpcErr) {
+    const msg = extractErrorMessage(rpcErr);
+    if (msg.includes("HANDOVER_NOT_FOUND")) {
+      throw new MockStoreError("NOT_FOUND", "হ্যান্ডওভার রেকর্ড পাওয়া যায়নি।", 404);
+    }
+    if (msg.includes("ALREADY_DECIDED")) {
+      throw new MockStoreError("ALREADY_DECIDED", "এই হ্যান্ডওভারটি ইতিপূর্বে নিষ্পত্তি হয়েছে।", 409);
+    }
+    if (msg.includes("SELF_CONFIRMATION_FORBIDDEN")) {
+      throw new MockStoreError(
+        "SELF_CONFIRMATION_FORBIDDEN",
+        "নিজের জমা দেওয়া ক্যাশ হ্যান্ডওভার নিজেই অনুমোদন করা যাবে না।",
+        403
+      );
+    }
+    throw rpcErr;
   }
 
-  const now = new Date().toISOString();
-  const { data: updated, error: uErr } = await supabase
-    .from("cash_handovers")
-    .update({
-      status: decision,
-      confirmed_by_name: actor.name_bn,
-      confirmed_at: now,
-      notes: notes ? `${h.notes || ""} | ${notes}`.trim() : h.notes,
+  const all = await sbGetCashLedgerData(supabase);
+  return all.handovers.find((h) => h.id === (rpcId || handoverId))!;
+}
+
+export async function sbCreateCashAdjustment(
+  supabase: SupabaseClient,
+  actor: AdminSessionUser,
+  input: { collector_user_id: string; collector_name_bn?: string; amount: number; notes: string }
+): Promise<CashLedgerEntry> {
+  const eventId = await getActiveEventIdFromSupabase(supabase);
+  let collectorName = input.collector_name_bn || "";
+  if (!collectorName) {
+    const { data: uRow } = await supabase
+      .from("users")
+      .select("full_name_bn")
+      .eq("id", input.collector_user_id)
+      .maybeSingle();
+    collectorName = uRow?.full_name_bn || input.collector_user_id;
+  }
+
+  const { data: row, error } = await supabase
+    .from("cash_ledger")
+    .insert({
+      event_id: eventId,
+      collector_user_id: input.collector_user_id,
+      collector_name_bn: collectorName,
+      payment_id: null,
+      entry_type: "ADJUSTMENT",
+      amount: input.amount,
+      notes: input.notes,
+      created_by_user_id: actor.id,
+      created_by_name: actor.name_bn,
     })
-    .eq("id", handoverId)
     .select("*")
     .single();
-  if (uErr) throw uErr;
+  if (error || !row) throw error;
 
   await supabase.from("audit_logs").insert({
-    event_id: h.event_id,
+    event_id: eventId,
     actor_type: actor.role,
     actor_id: actor.id,
-    action: `CASH_HANDOVER_${decision}`,
-    entity_type: "cash_handovers",
-    entity_id: handoverId,
-    details: { amount: h.amount, from: h.from_name_bn },
+    action: "CASH_ADJUSTMENT_CREATED",
+    entity_type: "cash_ledger",
+    entity_id: row.id,
+    module: "FINANCE",
+    details: {
+      receipt_no: row.receipt_no,
+      collector_user_id: input.collector_user_id,
+      amount: input.amount,
+      notes: input.notes,
+      actor_name: actor.name_bn,
+    },
   });
 
-  return updated as CashHandoverRecord;
+  const all = await sbGetCashLedgerData(supabase, input.collector_user_id);
+  return all.entries.find((e) => e.id === row.id)!;
 }
 
 export async function sbListDonations(supabase: SupabaseClient): Promise<DonationRecord[]> {
@@ -1406,7 +1718,10 @@ export async function sbListDonations(supabase: SupabaseClient): Promise<Donatio
     .eq("event_id", eventId)
     .order("created_at", { ascending: false });
   if (error) throw error;
-  return (data || []) as DonationRecord[];
+  return (data || []).map((row) => ({
+    ...row,
+    verification_status: row.verification_status || "VERIFIED",
+  })) as DonationRecord[];
 }
 
 export async function sbCreateDonation(
@@ -1415,24 +1730,35 @@ export async function sbCreateDonation(
   input: {
     donor_name: string;
     phone?: string;
-    category: "DONATION" | "SPONSORSHIP";
+    address?: string;
+    category?: "DONATION" | "SPONSORSHIP";
     method: Exclude<PaymentMethod, "SPONSORED">;
     amount: number;
     reference?: string;
+    donation_date?: string;
+    supporting_doc_url?: string | null;
     notes?: string;
   }
 ): Promise<DonationRecord> {
   const eventId = await getActiveEventIdFromSupabase(supabase);
+  const now = new Date().toISOString();
+  const isCash = input.method === "CASH";
   const { data, error } = await supabase
     .from("donations")
     .insert({
       event_id: eventId,
       donor_name: input.donor_name,
       phone: input.phone ?? "",
-      category: input.category,
+      address: input.address ?? "",
+      category: input.category ?? "DONATION",
       method: input.method,
       amount: input.amount,
       reference: input.reference ?? "",
+      donation_date: input.donation_date ?? now.slice(0, 10),
+      supporting_doc_url: input.supporting_doc_url ?? null,
+      verification_status: isCash ? "VERIFIED" : "PENDING",
+      verified_by_name: isCash ? actor.name_bn : null,
+      verified_at: isCash ? now : null,
       notes: input.notes ?? "",
       status: "ACTIVE",
       recorded_by_name: actor.name_bn,
@@ -1448,7 +1774,50 @@ export async function sbCreateDonation(
     action: "DONATION_CREATED",
     entity_type: "donations",
     entity_id: data.id,
-    details: { donor: input.donor_name, amount: input.amount },
+    details: {
+      module: "FINANCE",
+      donor: input.donor_name,
+      amount: input.amount,
+      method: input.method,
+      receipt_no: data.receipt_no || null,
+    },
+  });
+  return data as DonationRecord;
+}
+
+export async function sbVerifyDonation(
+  supabase: SupabaseClient,
+  actor: AdminSessionUser,
+  id: string,
+  decision: "VERIFIED" | "REJECTED",
+  reason?: string
+): Promise<DonationRecord> {
+  const now = new Date().toISOString();
+  const updatePayload: Record<string, unknown> = {
+    verification_status: decision,
+    verified_by_name: actor.name_bn,
+    verified_at: now,
+  };
+  if (decision === "REJECTED" && reason) {
+    updatePayload.void_reason = reason;
+  }
+  const { data, error } = await supabase
+    .from("donations")
+    .update(updatePayload)
+    .eq("id", id)
+    .eq("status", "ACTIVE")
+    .select("*")
+    .single();
+  if (error || !data) throw new MockStoreError("NOT_FOUND", "অনুদান রেকর্ড পাওয়া যায়নি।", 404);
+
+  await supabase.from("audit_logs").insert({
+    event_id: data.event_id,
+    actor_type: actor.role,
+    actor_id: actor.id,
+    action: decision === "VERIFIED" ? "DONATION_VERIFIED" : "DONATION_REJECTED",
+    entity_type: "donations",
+    entity_id: id,
+    details: { module: "FINANCE", decision, reason: reason || null },
   });
   return data as DonationRecord;
 }
@@ -1473,9 +1842,309 @@ export async function sbVoidDonation(
     action: "DONATION_VOIDED",
     entity_type: "donations",
     entity_id: id,
-    details: { reason },
+    details: { module: "FINANCE", reason },
   });
   return data as DonationRecord;
+}
+
+function generateSupabaseCode(prefix: string): string {
+  const datePart = new Date().toISOString().slice(2, 10).replace(/-/g, "");
+  const rand = crypto.randomBytes(3).toString("hex").slice(0, 5).toUpperCase();
+  return `${prefix}-${datePart}-${rand}`;
+}
+
+export async function sbListSponsorships(supabase: SupabaseClient): Promise<SponsorshipRecord[]> {
+  const eventId = await getActiveEventIdFromSupabase(supabase);
+  const [{ data: sponsorships, error }, { data: payments }] = await Promise.all([
+    supabase
+      .from("sponsorships")
+      .select("*")
+      .eq("event_id", eventId)
+      .order("created_at", { ascending: false }),
+    supabase
+      .from("sponsorship_payments")
+      .select("*")
+      .eq("event_id", eventId)
+      .order("created_at", { ascending: false }),
+  ]);
+  if (error) throw error;
+  const paymentMap = new Map<string, SponsorshipPaymentRecord[]>();
+  for (const pay of (payments || []) as SponsorshipPaymentRecord[]) {
+    const list = paymentMap.get(pay.sponsorship_id) || [];
+    list.push(pay);
+    paymentMap.set(pay.sponsorship_id, list);
+  }
+  return (sponsorships || []).map((sp) => {
+    const spPays = paymentMap.get(sp.id) || [];
+    const received = spPays
+      .filter((p) => p.verification_status === "VERIFIED")
+      .reduce((s, p) => s + Number(p.amount || 0), 0);
+    const pending = spPays
+      .filter((p) => p.verification_status === "PENDING")
+      .reduce((s, p) => s + Number(p.amount || 0), 0);
+    const committed = Number(sp.committed_amount || 0);
+    return {
+      ...sp,
+      received_amount: received,
+      outstanding_amount: Math.max(0, committed - received),
+      pending_amount: pending,
+      payments: spPays,
+    } as SponsorshipRecord;
+  });
+}
+
+export async function sbCreateSponsorship(
+  supabase: SupabaseClient,
+  actor: AdminSessionUser,
+  input: {
+    sponsor_name: string;
+    contact_person?: string;
+    mobile?: string;
+    sponsorship_category?: string;
+    committed_amount: number;
+    sponsorship_date?: string;
+    agreement_doc_url?: string | null;
+    remarks?: string;
+  }
+): Promise<SponsorshipRecord> {
+  const eventId = await getActiveEventIdFromSupabase(supabase);
+  const now = new Date().toISOString();
+  const code = generateSupabaseCode("SPN");
+  const { data, error } = await supabase
+    .from("sponsorships")
+    .insert({
+      event_id: eventId,
+      sponsorship_code: code,
+      sponsor_name: input.sponsor_name,
+      contact_person: input.contact_person ?? "",
+      mobile: input.mobile ?? "",
+      sponsorship_category: input.sponsorship_category ?? "OTHER",
+      committed_amount: input.committed_amount,
+      sponsorship_date: input.sponsorship_date || now.slice(0, 10),
+      agreement_doc_url: input.agreement_doc_url ?? null,
+      remarks: input.remarks ?? "",
+      status: "ACTIVE",
+      created_by_user_id: actor.id,
+      recorded_by_name: actor.name_bn,
+    })
+    .select("*")
+    .single();
+  if (error) throw error;
+  await supabase.from("audit_logs").insert({
+    event_id: eventId,
+    actor_type: actor.role,
+    actor_id: actor.id,
+    action: "SPONSORSHIP_CREATED",
+    entity_type: "sponsorships",
+    entity_id: data.id,
+    details: {
+      module: "FINANCE",
+      sponsorship_code: code,
+      committed_amount: input.committed_amount,
+    },
+  });
+  return {
+    ...(data as SponsorshipRecord),
+    received_amount: 0,
+    outstanding_amount: input.committed_amount,
+    pending_amount: 0,
+    payments: [],
+  };
+}
+
+export async function sbAddSponsorshipPayment(
+  supabase: SupabaseClient,
+  actor: AdminSessionUser,
+  sponsorshipId: string,
+  input: {
+    amount: number;
+    method: Exclude<PaymentMethod, "SPONSORED">;
+    trx_reference?: string;
+    payment_date?: string;
+    supporting_doc_url?: string | null;
+    notes?: string;
+  }
+): Promise<SponsorshipPaymentRecord> {
+  const { data: sp } = await supabase
+    .from("sponsorships")
+    .select("*")
+    .eq("id", sponsorshipId)
+    .single();
+  if (!sp || sp.status !== "ACTIVE") {
+    throw new MockStoreError("NOT_FOUND", "স্পন্সরশিপ পাওয়া যায়নি।", 404);
+  }
+  const now = new Date().toISOString();
+  const isCash = input.method === "CASH";
+  const receiptNo = generateSupabaseCode("SPR");
+  const { data, error } = await supabase
+    .from("sponsorship_payments")
+    .insert({
+      event_id: sp.event_id,
+      sponsorship_id: sponsorshipId,
+      receipt_no: receiptNo,
+      amount: input.amount,
+      method: input.method,
+      trx_reference: input.trx_reference ?? "",
+      payment_date: input.payment_date || now.slice(0, 10),
+      supporting_doc_url: input.supporting_doc_url ?? null,
+      verification_status: isCash ? "VERIFIED" : "PENDING",
+      received_by_name: actor.name_bn,
+      verified_by_name: isCash ? actor.name_bn : null,
+      verified_at: isCash ? now : null,
+      notes: input.notes ?? "",
+    })
+    .select("*")
+    .single();
+  if (error) throw error;
+  await supabase.from("audit_logs").insert({
+    event_id: sp.event_id,
+    actor_type: actor.role,
+    actor_id: actor.id,
+    action: "SPONSORSHIP_PAYMENT_RECORDED",
+    entity_type: "sponsorship_payments",
+    entity_id: data.id,
+    details: { module: "FINANCE", sponsorship_id: sponsorshipId, receipt_no: receiptNo, amount: input.amount, method: input.method },
+  });
+  return data as SponsorshipPaymentRecord;
+}
+
+export async function sbVerifySponsorshipPayment(
+  supabase: SupabaseClient,
+  actor: AdminSessionUser,
+  paymentId: string,
+  decision: "VERIFIED" | "REJECTED",
+  reason?: string
+): Promise<SponsorshipPaymentRecord> {
+  const now = new Date().toISOString();
+  const { data, error } = await supabase
+    .from("sponsorship_payments")
+    .update({
+      verification_status: decision,
+      verified_by_name: actor.name_bn,
+      verified_at: now,
+      ...(decision === "REJECTED" && reason ? { rejection_reason: reason } : {}),
+    })
+    .eq("id", paymentId)
+    .select("*")
+    .single();
+  if (error || !data) throw new MockStoreError("NOT_FOUND", "স্পন্সরশিপ পেমেন্ট পাওয়া যায়নি।", 404);
+  await supabase.from("audit_logs").insert({
+    event_id: data.event_id,
+    actor_type: actor.role,
+    actor_id: actor.id,
+    action: decision === "VERIFIED" ? "SPONSORSHIP_PAYMENT_VERIFIED" : "SPONSORSHIP_PAYMENT_REJECTED",
+    entity_type: "sponsorship_payments",
+    entity_id: paymentId,
+    details: { module: "FINANCE", sponsorship_id: data.sponsorship_id, decision, reason: reason || null },
+  });
+  return data as SponsorshipPaymentRecord;
+}
+
+export async function sbVoidSponsorship(
+  supabase: SupabaseClient,
+  actor: AdminSessionUser,
+  id: string,
+  reason: string
+): Promise<SponsorshipRecord> {
+  const { data, error } = await supabase
+    .from("sponsorships")
+    .update({ status: "VOID", void_reason: reason })
+    .eq("id", id)
+    .select("*")
+    .single();
+  if (error || !data) throw new MockStoreError("NOT_FOUND", "স্পন্সরশিপ পাওয়া যায়নি।", 404);
+  await supabase.from("audit_logs").insert({
+    event_id: data.event_id,
+    actor_type: actor.role,
+    actor_id: actor.id,
+    action: "SPONSORSHIP_VOIDED",
+    entity_type: "sponsorships",
+    entity_id: id,
+    details: { module: "FINANCE", reason },
+  });
+  return {
+    ...(data as SponsorshipRecord),
+    received_amount: 0,
+    outstanding_amount: 0,
+    pending_amount: 0,
+    payments: [],
+  };
+}
+
+export async function sbListExpenseCategories(
+  supabase: SupabaseClient
+): Promise<ExpenseCategoryRecord[]> {
+  const eventId = await getActiveEventIdFromSupabase(supabase);
+  const { data, error } = await supabase
+    .from("expense_categories")
+    .select("*")
+    .eq("event_id", eventId)
+    .order("sort_order", { ascending: true });
+  if (error) throw error;
+  return (data || []) as ExpenseCategoryRecord[];
+}
+
+export async function sbUpsertExpenseCategory(
+  supabase: SupabaseClient,
+  actor: AdminSessionUser,
+  input: {
+    id?: string;
+    code: string;
+    parent_id?: string | null;
+    name_bn: string;
+    is_active?: boolean;
+    sort_order?: number;
+  }
+): Promise<ExpenseCategoryRecord> {
+  const eventId = await getActiveEventIdFromSupabase(supabase);
+  if (input.id) {
+    const { data, error } = await supabase
+      .from("expense_categories")
+      .update({
+        code: input.code,
+        parent_id: input.parent_id ?? null,
+        name_bn: input.name_bn,
+        is_active: input.is_active ?? true,
+        sort_order: input.sort_order ?? 100,
+      })
+      .eq("id", input.id)
+      .select("*")
+      .single();
+    if (error || !data) throw new MockStoreError("NOT_FOUND", "খরচের ক্যাটাগরি পাওয়া যায়নি।", 404);
+    await supabase.from("audit_logs").insert({
+      event_id: eventId,
+      actor_type: actor.role,
+      actor_id: actor.id,
+      action: "EXPENSE_CATEGORY_UPSERTED",
+      entity_type: "expense_categories",
+      entity_id: data.id,
+      details: { module: "FINANCE", code: data.code, name_bn: data.name_bn },
+    });
+    return data as ExpenseCategoryRecord;
+  }
+  const { data, error } = await supabase
+    .from("expense_categories")
+    .insert({
+      event_id: eventId,
+      code: input.code,
+      parent_id: input.parent_id ?? null,
+      name_bn: input.name_bn,
+      is_active: input.is_active ?? true,
+      sort_order: input.sort_order ?? 100,
+    })
+    .select("*")
+    .single();
+  if (error) throw error;
+  await supabase.from("audit_logs").insert({
+    event_id: eventId,
+    actor_type: actor.role,
+    actor_id: actor.id,
+    action: "EXPENSE_CATEGORY_UPSERTED",
+    entity_type: "expense_categories",
+    entity_id: data.id,
+    details: { module: "FINANCE", code: data.code, name_bn: data.name_bn },
+  });
+  return data as ExpenseCategoryRecord;
 }
 
 export async function sbListExpenses(supabase: SupabaseClient): Promise<ExpenseRecord[]> {
@@ -1486,7 +2155,15 @@ export async function sbListExpenses(supabase: SupabaseClient): Promise<ExpenseR
     .eq("event_id", eventId)
     .order("created_at", { ascending: false });
   if (error) throw error;
-  return (data || []) as ExpenseRecord[];
+  return (data || []).map((row) => ({
+    ...row,
+    approval_status: (row.approval_status || "APPROVED") as
+      | "PENDING"
+      | "APPROVED"
+      | "REJECTED"
+      | "PAID",
+    payment_method: row.payment_method || "CASH",
+  })) as ExpenseRecord[];
 }
 
 export async function sbCreateExpense(
@@ -1494,23 +2171,40 @@ export async function sbCreateExpense(
   actor: AdminSessionUser,
   input: {
     category: ExpenseCategory;
+    category_id?: string | null;
+    subcategory_name?: string;
     title_bn: string;
     amount: number;
     paid_by: string;
+    paid_to_vendor?: string;
+    payment_method?: string;
+    expense_date?: string;
     voucher_no?: string;
+    reference_no?: string;
+    bill_attachment_url?: string | null;
     notes?: string;
   }
 ): Promise<ExpenseRecord> {
   const eventId = await getActiveEventIdFromSupabase(supabase);
+  const now = new Date().toISOString();
   const { data, error } = await supabase
     .from("expenses")
     .insert({
       event_id: eventId,
       category: input.category,
+      category_id: input.category_id ?? null,
+      subcategory_name: input.subcategory_name ?? "",
       title_bn: input.title_bn,
       amount: input.amount,
       paid_by: input.paid_by,
+      paid_to_vendor: input.paid_to_vendor ?? "",
+      payment_method: input.payment_method ?? "CASH",
+      expense_date: input.expense_date || now.slice(0, 10),
       voucher_no: input.voucher_no ?? "",
+      reference_no: input.reference_no ?? "",
+      bill_attachment_url: input.bill_attachment_url ?? null,
+      approval_status: "PENDING",
+      created_by_user_id: actor.id,
       notes: input.notes ?? "",
       status: "ACTIVE",
       recorded_by_name: actor.name_bn,
@@ -1526,7 +2220,66 @@ export async function sbCreateExpense(
     action: "EXPENSE_CREATED",
     entity_type: "expenses",
     entity_id: data.id,
-    details: { title: input.title_bn, amount: input.amount },
+    details: { module: "FINANCE", title: input.title_bn, amount: input.amount, expense_code: data.expense_code || null },
+  });
+  return data as ExpenseRecord;
+}
+
+export async function sbDecideExpense(
+  supabase: SupabaseClient,
+  actor: AdminSessionUser,
+  id: string,
+  decision: "APPROVED" | "REJECTED" | "PAID",
+  reason?: string
+): Promise<ExpenseRecord> {
+  const { data: exp } = await supabase.from("expenses").select("*").eq("id", id).single();
+  if (!exp || exp.status !== "ACTIVE") {
+    throw new MockStoreError("NOT_FOUND", "খরচের রেকর্ড পাওয়া যায়নি।", 404);
+  }
+  const settings = await sbGetFinancialSettings(supabase);
+  if (
+    (decision === "APPROVED" || decision === "REJECTED") &&
+    actor.role !== "SUPER_ADMIN" &&
+    !settings.allow_self_expense_approval &&
+    exp.created_by_user_id === actor.id
+  ) {
+    throw new MockStoreError(
+      "SELF_APPROVAL_FORBIDDEN",
+      "নিজের তৈরি করা খরচ নিজে অনুমোদন বা বাতিল করা যাবে না।",
+      403
+    );
+  }
+  if (decision === "PAID" && exp.approval_status !== "APPROVED") {
+    throw new MockStoreError("INVALID_STATE", "প্রথমে খরচটি অনুমোদিত (APPROVED) হতে হবে।", 409);
+  }
+  if (decision === "REJECTED" && (!reason || !reason.trim())) {
+    throw new MockStoreError("VALIDATION_ERROR", "বাতিল করার কারণ লিখুন।", 400);
+  }
+  const now = new Date().toISOString();
+  const patch: Record<string, unknown> = { approval_status: decision };
+  if (decision === "APPROVED" || decision === "REJECTED") {
+    patch.approved_by_user_id = actor.id;
+    patch.approved_by_name = actor.name_bn;
+    patch.approved_at = now;
+    if (decision === "REJECTED") patch.rejection_reason = reason!.trim();
+  } else if (decision === "PAID") {
+    patch.paid_at = now;
+  }
+  const { data, error } = await supabase
+    .from("expenses")
+    .update(patch)
+    .eq("id", id)
+    .select("*")
+    .single();
+  if (error || !data) throw error;
+  await supabase.from("audit_logs").insert({
+    event_id: data.event_id,
+    actor_type: actor.role,
+    actor_id: actor.id,
+    action: `EXPENSE_${decision}`,
+    entity_type: "expenses",
+    entity_id: id,
+    details: { module: "FINANCE", decision, reason: reason || null },
   });
   return data as ExpenseRecord;
 }
@@ -1551,9 +2304,235 @@ export async function sbVoidExpense(
     action: "EXPENSE_VOIDED",
     entity_type: "expenses",
     entity_id: id,
-    details: { reason },
+    details: { module: "FINANCE", reason },
   });
   return data as ExpenseRecord;
+}
+
+export async function sbListOtherIncomes(
+  supabase: SupabaseClient
+): Promise<OtherIncomeRecord[]> {
+  const eventId = await getActiveEventIdFromSupabase(supabase);
+  const { data, error } = await supabase
+    .from("other_incomes")
+    .select("*")
+    .eq("event_id", eventId)
+    .order("created_at", { ascending: false });
+  if (error) throw error;
+  return (data || []) as OtherIncomeRecord[];
+}
+
+export async function sbCreateOtherIncome(
+  supabase: SupabaseClient,
+  actor: AdminSessionUser,
+  input: {
+    title_bn: string;
+    source_reference?: string;
+    amount: number;
+    method: Exclude<PaymentMethod, "SPONSORED">;
+    trx_reference?: string;
+    received_date?: string;
+    notes?: string;
+  }
+): Promise<OtherIncomeRecord> {
+  const eventId = await getActiveEventIdFromSupabase(supabase);
+  const now = new Date().toISOString();
+  const isCash = input.method === "CASH";
+  const incomeCode = generateSupabaseCode("INC");
+  const { data, error } = await supabase
+    .from("other_incomes")
+    .insert({
+      event_id: eventId,
+      income_code: incomeCode,
+      title_bn: input.title_bn,
+      source_reference: input.source_reference ?? "",
+      amount: input.amount,
+      method: input.method,
+      trx_reference: input.trx_reference ?? "",
+      received_date: input.received_date || now.slice(0, 10),
+      verification_status: isCash ? "VERIFIED" : "PENDING",
+      verified_by_name: isCash ? actor.name_bn : null,
+      verified_at: isCash ? now : null,
+      notes: input.notes ?? "",
+      status: "ACTIVE",
+      created_by_name: actor.name_bn,
+    })
+    .select("*")
+    .single();
+  if (error) throw error;
+  await supabase.from("audit_logs").insert({
+    event_id: eventId,
+    actor_type: actor.role,
+    actor_id: actor.id,
+    action: "OTHER_INCOME_CREATED",
+    entity_type: "other_incomes",
+    entity_id: data.id,
+    details: { module: "FINANCE", title: input.title_bn, amount: input.amount },
+  });
+  return data as OtherIncomeRecord;
+}
+
+export async function sbVerifyOtherIncome(
+  supabase: SupabaseClient,
+  actor: AdminSessionUser,
+  id: string,
+  decision: "VERIFIED" | "REJECTED",
+  reason?: string
+): Promise<OtherIncomeRecord> {
+  const now = new Date().toISOString();
+  const patch: Record<string, unknown> = {
+    verification_status: decision,
+    verified_by_name: actor.name_bn,
+    verified_at: now,
+  };
+  if (decision === "REJECTED" && reason) {
+    patch.void_reason = reason;
+  }
+  const { data, error } = await supabase
+    .from("other_incomes")
+    .update(patch)
+    .eq("id", id)
+    .eq("status", "ACTIVE")
+    .select("*")
+    .single();
+  if (error || !data) throw new MockStoreError("NOT_FOUND", "অন্যান্য আয় রেকর্ড পাওয়া যায়নি।", 404);
+  await supabase.from("audit_logs").insert({
+    event_id: data.event_id,
+    actor_type: actor.role,
+    actor_id: actor.id,
+    action: decision === "VERIFIED" ? "OTHER_INCOME_VERIFIED" : "OTHER_INCOME_REJECTED",
+    entity_type: "other_incomes",
+    entity_id: id,
+    details: { module: "FINANCE", decision, reason: reason || null },
+  });
+  return data as OtherIncomeRecord;
+}
+
+export async function sbVoidOtherIncome(
+  supabase: SupabaseClient,
+  actor: AdminSessionUser,
+  id: string,
+  reason: string
+): Promise<OtherIncomeRecord> {
+  const { data, error } = await supabase
+    .from("other_incomes")
+    .update({ status: "VOID", void_reason: reason })
+    .eq("id", id)
+    .select("*")
+    .single();
+  if (error || !data) throw new MockStoreError("NOT_FOUND", "অন্যান্য আয় রেকর্ড পাওয়া যায়নি।", 404);
+  await supabase.from("audit_logs").insert({
+    event_id: data.event_id,
+    actor_type: actor.role,
+    actor_id: actor.id,
+    action: "OTHER_INCOME_VOIDED",
+    entity_type: "other_incomes",
+    entity_id: id,
+    details: { module: "FINANCE", reason },
+  });
+  return data as OtherIncomeRecord;
+}
+
+const DEFAULT_FINANCIAL_SETTINGS: FinancialSettingsRecord = {
+  enabled_methods: ["CASH", "BKASH_PRA", "NAGAD", "ROCKET", "BANK"],
+  bkash_accounts: [{ label: "মূল বিকাশ (পার্সোনাল/মার্চেন্ট)", number: "01711-000000" }],
+  nagad_accounts: [{ label: "মূল নগদ", number: "01711-000000" }],
+  bank_accounts: [
+    {
+      bank_name: "ডাচ-বাংলা ব্যাংক",
+      account_name: "সবুজবাগ সার্বজনীন দুর্গাপূজা উদযাপন পরিষদ",
+      account_no: "0000-00000000",
+      branch: "সবুজবাগ",
+    },
+  ],
+  receipt_prefix: "RCP",
+  voucher_prefix: "VCH",
+  allow_self_expense_approval: false,
+  allow_self_handover_confirm: false,
+  reporting_start_date: "",
+  reporting_end_date: "",
+  updated_by_name: null,
+  updated_at: undefined,
+};
+
+export async function sbGetFinancialSettings(
+  supabase: SupabaseClient
+): Promise<FinancialSettingsRecord> {
+  const eventId = await getActiveEventIdFromSupabase(supabase);
+  const { data } = await supabase
+    .from("financial_settings")
+    .select("*")
+    .eq("event_id", eventId)
+    .maybeSingle();
+  if (data) {
+    return {
+      enabled_methods: data.enabled_methods || DEFAULT_FINANCIAL_SETTINGS.enabled_methods,
+      bkash_accounts: data.bkash_accounts || DEFAULT_FINANCIAL_SETTINGS.bkash_accounts,
+      nagad_accounts: data.nagad_accounts || DEFAULT_FINANCIAL_SETTINGS.nagad_accounts,
+      bank_accounts: data.bank_accounts || DEFAULT_FINANCIAL_SETTINGS.bank_accounts,
+      receipt_prefix: data.receipt_prefix || "RCP",
+      voucher_prefix: data.voucher_prefix || "VCH",
+      allow_self_expense_approval: Boolean(data.allow_self_expense_approval),
+      allow_self_handover_confirm: Boolean(data.allow_self_handover_confirm),
+      reporting_start_date: data.reporting_start_date || "",
+      reporting_end_date: data.reporting_end_date || "",
+      updated_by_name: data.updated_by_name || null,
+      updated_at: data.updated_at || undefined,
+    };
+  }
+  return {
+    ...DEFAULT_FINANCIAL_SETTINGS,
+    updated_at: new Date().toISOString(),
+  };
+}
+
+export async function sbUpdateFinancialSettings(
+  supabase: SupabaseClient,
+  actor: AdminSessionUser,
+  patch: Partial<FinancialSettingsRecord>
+): Promise<FinancialSettingsRecord> {
+  const eventId = await getActiveEventIdFromSupabase(supabase);
+  const current = await sbGetFinancialSettings(supabase);
+  const now = new Date().toISOString();
+  const payload = {
+    event_id: eventId,
+    enabled_methods: patch.enabled_methods ?? current.enabled_methods,
+    bkash_accounts: patch.bkash_accounts ?? current.bkash_accounts,
+    nagad_accounts: patch.nagad_accounts ?? current.nagad_accounts,
+    bank_accounts: patch.bank_accounts ?? current.bank_accounts,
+    receipt_prefix: patch.receipt_prefix ?? current.receipt_prefix,
+    voucher_prefix: patch.voucher_prefix ?? current.voucher_prefix,
+    allow_self_expense_approval:
+      patch.allow_self_expense_approval ?? current.allow_self_expense_approval,
+    allow_self_handover_confirm:
+      patch.allow_self_handover_confirm ?? current.allow_self_handover_confirm,
+    reporting_start_date:
+      patch.reporting_start_date !== undefined
+        ? patch.reporting_start_date || null
+        : current.reporting_start_date || null,
+    reporting_end_date:
+      patch.reporting_end_date !== undefined
+        ? patch.reporting_end_date || null
+        : current.reporting_end_date || null,
+    updated_by_name: actor.name_bn,
+    updated_at: now,
+  };
+  const { data, error } = await supabase
+    .from("financial_settings")
+    .upsert(payload, { onConflict: "event_id" })
+    .select("*")
+    .single();
+  if (error) throw error;
+  await supabase.from("audit_logs").insert({
+    event_id: eventId,
+    actor_type: actor.role,
+    actor_id: actor.id,
+    action: "FINANCIAL_SETTINGS_UPDATED",
+    entity_type: "financial_settings",
+    entity_id: data.id,
+    details: { module: "FINANCE", ...patch },
+  });
+  return sbGetFinancialSettings(supabase);
 }
 
 export async function sbListAuditLogs(

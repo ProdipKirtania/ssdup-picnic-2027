@@ -76,6 +76,24 @@ export const registrationPaymentSchema = z
       .string()
       .optional()
       .transform((val) => (val ? normalizeDigits(val).trim().toUpperCase() : "")),
+    payment_date: z.string().trim().max(20).optional().default(""),
+    payment_reference: z.string().trim().max(120).optional().default(""),
+    screenshot_url: z
+      .string()
+      .trim()
+      .max(500)
+      .nullable()
+      .optional()
+      .refine(
+        (val) => {
+          if (!val) return true;
+          return (
+            val.startsWith("/api/v1/payments/screenshots/") ||
+            val.startsWith("https://")
+          );
+        },
+        { message: "অবৈধ পেমেন্ট স্ক্রিনশট URL।" }
+      ),
   })
   .superRefine((data, ctx) => {
     const isDigital = data.method === "BKASH_PRA" || data.method === "NAGAD" || data.method === "ROCKET" || data.method === "BANK" || data.method === "OTHER";

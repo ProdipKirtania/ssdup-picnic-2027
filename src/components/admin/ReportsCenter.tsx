@@ -9,6 +9,8 @@ import {
 } from "lucide-react";
 import { toBengaliDigits } from "@/lib/bengali";
 import { downloadCsvFile } from "@/lib/csv";
+import { downloadFinancialStatementPdf } from "@/lib/finance-pdf";
+import type { FinanceAnalyticsData } from "@/types/admin";
 import type { AdminReportKey, GeneratedReportResult } from "@/types/phase4";
 
 const REPORT_DEFINITIONS: Array<{
@@ -31,17 +33,25 @@ const REPORT_DEFINITIONS: Array<{
   { key: "collector_ledger", label_bn: "সংগ্রহকারী ক্যাশ লেজার", financeOnly: true },
   { key: "cash_handovers", label_bn: "ক্যাশ হ্যান্ডওভার রিপোর্ট", financeOnly: true },
   { key: "donations", label_bn: "অনুদান ও স্পন্সরশিপ রিপোর্ট", financeOnly: true },
-  { key: "expenses", label_bn: "খরচ (Expense) রিপোর্ট", financeOnly: true },
+  { key: "sponsorships", label_bn: "স্পন্সরশিপ প্রতিশ্রুতি ও আদায়", financeOnly: true },
+  { key: "expenses", label_bn: "খরচ ও অনুমোদন রিপোর্ট", financeOnly: true },
+  { key: "ticket_financials", label_bn: "টিকিট-ভিত্তিক আর্থিক রিপোর্ট", financeOnly: true },
+  { key: "online_vs_paperbook", label_bn: "অনলাইন বনাম পেপারবুক আয়", financeOnly: true },
+  { key: "consolidated_income", label_bn: "সমন্বিত আয় বিবরণী", financeOnly: true },
+  { key: "financial_statement", label_bn: "চূড়ান্ত আর্থিক বিবরণী", financeOnly: true },
 ];
 
 export function ReportsCenter({
   canSeeFinance,
+  logoSrc,
 }: {
   canSeeFinance: boolean;
+  logoSrc?: string;
 }) {
   const [selectedKey, setSelectedKey] = useState<AdminReportKey>("families");
   const [report, setReport] = useState<GeneratedReportResult | null>(null);
   const [loading, setLoading] = useState(true);
+  const [pdfBusy, setPdfBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const visibleReports = useMemo(
@@ -80,6 +90,25 @@ export function ReportsCenter({
       report.columns,
       report.rows
     );
+  }
+
+  async function handleExportStatementPdf() {
+    setPdfBusy(true);
+    setError(null);
+    try {
+      const res = await fetch("/api/v1/admin/finance/analytics");
+      const json = await res.json();
+      if (!res.ok || !json?.analytics) {
+        setError(json?.message_bn || "আর্থিক বিবরণী তৈরি করা যায়নি।");
+        return;
+      }
+      await downloadFinancialStatementPdf(
+        json.analytics as FinanceAnalyticsData,
+        logoSrc
+      );
+    } finally {
+      setPdfBusy(false);
+    }
   }
 
   return (
@@ -134,6 +163,21 @@ export function ReportsCenter({
             )}
           </div>
           <div className="flex flex-wrap gap-2">
+            {canSeeFinance && (
+              <button
+                type="button"
+                disabled={pdfBusy}
+                onClick={handleExportStatementPdf}
+                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[#1E3A8A] px-4 text-xs font-bold text-white hover:bg-[#172554] disabled:opacity-50 sm:text-sm"
+              >
+                <Download className="h-4 w-4 text-amber-300" />
+                <span>
+                  {pdfBusy
+                    ? "PDF তৈরি হচ্ছে..."
+                    : "চূড়ান্ত আর্থিক বিবরণী (PDF)"}
+                </span>
+              </button>
+            )}
             <button
               type="button"
               disabled={loading || !report}

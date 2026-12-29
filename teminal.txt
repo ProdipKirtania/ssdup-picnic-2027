@@ -99,3 +99,11 @@ node scripts/sync-committee-to-supabase.mjs
 সবুজবাগ সার্বজনীন
 
 সার্বিক তত্ত্বাবধান ও সমন্বয়
+
+
+
+
+হোম / ল্যান্ডিং পেজ: https://ssdup-picnic-2027.vercel.app/
+অনলাইন নিবন্ধন ফর্ম: https://ssdup-picnic-2027.vercel.app/register
+আমার টিকিট অনুসন্ধান: https://ssdup-picnic-2027.vercel.app/my-ticket
+অ্যাডমিন / কমিটি / স্বেচ্ছাসেবক লগইন: https://ssdup-picnic-2027.vercel.app/admin/login

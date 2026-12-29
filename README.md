@@ -66,6 +66,10 @@
    - `018_supabase_repair_and_extensions_path.sql`
    - `019_committee_level4_upadeshta_mandali.sql`
    - `020_rbac_roles_and_granular_permissions.sql`
+   - `021_phase1_payment_ticket_integration.sql`
+   - `022_phase2_cash_collection_handover.sql`
+   - `023_phase3_donations_sponsorships_expenses_income_settings.sql`
+   - `024_phase5_rls_audit_rbac_hardening.sql`
 
 2. **অ্যাডমিন / কমিটি / হিসাব / টিকেট অ্যাসিস্ট্যান্ট / স্বেচ্ছাসেবক ইউজার তৈরি:**
    Supabase Authentication-এ ইউজার তৈরি করে `public.users` টেবিলে সংশ্লিষ্ট `role_code` (`SUPER_ADMIN`, `COMMITTEE`, `HISHAB`, `TICKET_ASSISTANT`, `VOLUNTEER`) যুক্ত করুন, অথবা সুপার অ্যাডমিন হিসেবে `/admin/roles` থেকে সরাসরি ইউজার ও পারমিশন তৈরি/কনফিগার করুন।

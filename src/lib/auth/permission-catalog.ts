@@ -76,6 +76,11 @@ export const PERMISSION_TREE: PermissionCategoryGroup[] = [
         description_bn: "অনুদান ও স্পন্সরশিপ রেকর্ড ও পরিচালনা",
       },
       {
+        code: "FINANCE_SETTINGS",
+        label_bn: "আর্থিক সেটিংস ও খরচের খাত (Financial Settings)",
+        description_bn: "বিকাশ/নগদ অ্যাকাউন্ট, অনুমোদন নীতি ও খরচের ক্যাটাগরি নিয়ন্ত্রণ",
+      },
+      {
         code: "REPORTS",
         label_bn: "রিপোর্ট ও ফিন্যান্স রিপোর্ট (Finance Reports & Exports)",
         description_bn: "রিপোর্ট কেন্দ্র, আর্থিক এক্সপোর্ট ও CSV ডাউনলোড",

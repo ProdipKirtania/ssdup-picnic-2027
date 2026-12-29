@@ -1,5 +1,10 @@
 import { hasFinancialAccess } from "@/lib/auth/rbac";
-import { getPaymentMethodLabelBn, getPaymentStatusLabelBn, getRegistrationStatusLabelBn } from "@/lib/bengali";
+import {
+  formatBdt,
+  getPaymentMethodLabelBn,
+  getPaymentStatusLabelBn,
+  getRegistrationStatusLabelBn,
+} from "@/lib/bengali";
 import {
   allocateFamilyToMockBus,
   createMockTransportBus,
@@ -12,11 +17,17 @@ import {
   updateMockTransportBus,
 } from "@/lib/mock/store";
 import {
+  getConsolidatedIncomes,
+  getFinanceAnalytics,
+  listAdminRegistrations,
+  listDonations,
+  listExpenses,
+  listSponsorships,
+} from "@/lib/services/admin-service";
+import {
   sbGetCashLedgerData,
   sbGetPaperBookOverview,
   sbListAdminRegistrations,
-  sbListDonations,
-  sbListExpenses,
   sbListPayments,
 } from "@/lib/services/supabase-admin";
 import {
@@ -711,6 +722,11 @@ export async function generateAdminReport(
     "cash_handovers",
     "donations",
     "expenses",
+    "ticket_financials",
+    "online_vs_paperbook",
+    "sponsorships",
+    "consolidated_income",
+    "financial_statement",
   ];
   if (financeOnlyKeys.includes(key) && !canFinance) {
     throw new MockStoreError(
@@ -718,6 +734,235 @@ export async function generateAdminReport(
       "আর্থিক রিপোর্ট দেখার বা এক্সপোর্ট করার অনুমতি আপনার নেই।",
       403
     );
+  }
+
+  // Unified dual-mode Phase 3 & Phase 4 financial reports
+  if (key === "ticket_financials") {
+    const regs = await listAdminRegistrations(actor, {});
+    const activeRegs = regs.filter(
+      (r) => r.registration_status !== "REJECTED" && r.registration_status !== "VOID"
+    );
+    const rows: Array<Array<string | number>> = [];
+    for (const r of activeRegs) {
+      for (const p of r.participants) {
+        rows.push([
+          p.ticket_code || `SSDUP-${String(p.ticket_serial).padStart(4, "0")}`,
+          p.name,
+          r.tracking_code,
+          r.building_name_bn,
+          r.channel,
+          p.age_category_label_bn,
+          p.fee_snapshot,
+          getPaymentStatusLabelBn(r.payment_status),
+          r.paid_amount,
+          r.due_amount,
+          p.ticket_inventory_status || "SOLD",
+        ]);
+      }
+    }
+    return {
+      key,
+      title_bn: "টিকিট-ভিত্তিক আর্থিক রিপোর্ট (SSDUP-0001..0500)",
+      columns: [
+        "টিকিট আইডি",
+        "অংশগ্রহণকারীর নাম",
+        "পরিবার কোড",
+        "বিল্ডিং",
+        "বিক্রয় চ্যানেল",
+        "বয়স ক্যাটাগরি",
+        "টিকিট ফি",
+        "পরিবার পেমেন্ট অবস্থা",
+        "পরিবার মোট জমা",
+        "পরিবার বকেয়া",
+        "ইনভেন্টরি অবস্থা",
+      ],
+      rows,
+    };
+  }
+
+  if (key === "online_vs_paperbook") {
+    const analytics = await getFinanceAnalytics(actor, {});
+    return {
+      key,
+      title_bn: "অনলাইন বনাম পেপারবুক / বুথ টিকিট বিক্রয় রিপোর্ট",
+      columns: [
+        "বিক্রয় চ্যানেল",
+        "পরিবার সংখ্যা",
+        "টিকিট সংখ্যা",
+        "প্রত্যাশিত ফি",
+        "আদায়কৃত ফি",
+        "বকেয়া ফি",
+      ],
+      rows: analytics.channel_revenue.map((c) => [
+        c.label_bn,
+        c.family_count,
+        c.ticket_count,
+        c.expected_amount,
+        c.collected_amount,
+        c.due_amount,
+      ]),
+    };
+  }
+
+  if (key === "sponsorships") {
+    const sponsorships = await listSponsorships();
+    return {
+      key,
+      title_bn: "স্পন্সরশিপ প্রতিশ্রুতি ও আদায় রিপোর্ট",
+      columns: [
+        "কোড",
+        "স্পন্সর / প্রতিষ্ঠান",
+        "ক্যাটাগরি",
+        "মোবাইল",
+        "প্রতিশ্রুত",
+        "যাচাইকৃত প্রাপ্ত",
+        "অপেক্ষমাণ",
+        "বকেয়া",
+        "অবস্থা",
+      ],
+      rows: sponsorships.map((sp) => [
+        sp.sponsorship_code,
+        sp.sponsor_name,
+        sp.sponsorship_category,
+        sp.mobile || "—",
+        sp.committed_amount,
+        sp.received_amount,
+        sp.pending_amount,
+        sp.outstanding_amount,
+        sp.status,
+      ]),
+    };
+  }
+
+  if (key === "consolidated_income") {
+    const data = await getConsolidatedIncomes();
+    return {
+      key,
+      title_bn: "সমন্বিত যাচাইকৃত আয় বিবরণী",
+      columns: [
+        "তারিখ",
+        "আয়ের উৎস",
+        "রিসিট / কোড",
+        "বিবরণ / দাতা",
+        "মাধ্যম",
+        "TrxID / রেফারেন্স",
+        "টাকা",
+        "এন্ট্রি",
+        "যাচাইকারী",
+      ],
+      rows: data.items.map((it) => [
+        it.received_date,
+        it.source_label_bn,
+        it.receipt_or_code,
+        it.title_or_party_bn,
+        getPaymentMethodLabelBn(it.method as never),
+        it.trx_reference || "—",
+        it.amount,
+        it.created_by,
+        it.verified_by,
+      ]),
+    };
+  }
+
+  if (key === "financial_statement") {
+    const analytics = await getFinanceAnalytics(actor, {});
+    const k = analytics.kpis;
+    return {
+      key,
+      title_bn: "চূড়ান্ত আর্থিক বিবরণী (Income & Expense Statement)",
+      columns: ["বিবরণ", "খাত", "পরিমাণ (৳)"],
+      rows: [
+        ["টিকিট বিক্রয় (যাচাইকৃত আদায়)", "আয়", k.total_ticket_collected],
+        ["অনুদান (যাচাইকৃত)", "আয়", k.total_donations],
+        ["স্পন্সরশিপ (যাচাইকৃত প্রাপ্ত)", "আয়", k.total_sponsorship_received],
+        ["অন্যান্য যাচাইকৃত আয়", "আয়", k.total_other_income],
+        ["সর্বমোট যাচাইকৃত আয়", "মোট আয়", k.total_gross_income],
+        ...analytics.expense_by_category.map((c) => [
+          `খরচ — ${c.label_bn} (${c.count}টি)`,
+          "ব্যয়",
+          c.amount,
+        ]),
+        ["সর্বমোট অনুমোদিত খরচ", "মোট ব্যয়", k.total_approved_expenses],
+        ["নিট উদ্বৃত্ত / ঘাটতি", "নিট স্থিতি", k.net_surplus],
+        ["সংগ্রহকারীর হাতে নগদ (Cash in Hand)", "তহবিল তথ্য", k.cash_in_hand],
+        ["বিকাশ + নগদ + ব্যাংক নিট প্রবাহ", "তহবিল তথ্য", k.mfs_bank_balance],
+        [
+          "স্পন্সরশিপ প্রতিশ্রুত বকেয়া (অনাদায়ী)",
+          "তথ্য (আয়ে গণ্য নয়)",
+          k.total_sponsorship_outstanding,
+        ],
+        [
+          "অপেক্ষমাণ খরচ অনুমোদন",
+          "তথ্য (ব্যয়ে গণ্য নয়)",
+          k.total_pending_expenses_amount,
+        ],
+      ],
+      summary_note_bn: `মোট আয় ${formatBdt(k.total_gross_income)} • মোট ব্যয় ${formatBdt(k.total_approved_expenses)} • নিট ${formatBdt(k.net_surplus)}`,
+    };
+  }
+
+  if (key === "donations") {
+    const donations = await listDonations();
+    return {
+      key,
+      title_bn: "অনুদান ও স্পন্সরশিপ রিপোর্ট",
+      columns: [
+        "রিসিট নং",
+        "দাতার নাম",
+        "ধরন",
+        "মাধ্যম",
+        "টাকা",
+        "যাচাই অবস্থা",
+        "রেফারেন্স",
+        "অবস্থা",
+        "তারিখ",
+      ],
+      rows: donations.map((d) => [
+        d.receipt_no || "—",
+        d.donor_name,
+        d.category,
+        getPaymentMethodLabelBn(d.method),
+        d.amount,
+        d.verification_status || "VERIFIED",
+        d.reference || "—",
+        d.status,
+        d.donation_date || d.created_at.slice(0, 10),
+      ]),
+    };
+  }
+
+  if (key === "expenses") {
+    const expenses = await listExpenses();
+    return {
+      key,
+      title_bn: "খরচ ও অনুমোদন (Expense) রিপোর্ট",
+      columns: [
+        "কোড",
+        "ক্যাটাগরি",
+        "শিরোনাম",
+        "ভেন্ডর",
+        "মাধ্যম",
+        "টাকা",
+        "পরিশোধকারী",
+        "ভাউচার",
+        "অনুমোদন অবস্থা",
+        "অবস্থা",
+        "তারিখ",
+      ],
+      rows: expenses.map((e) => [
+        e.expense_code || "—",
+        e.category_name_bn || e.category,
+        e.title_bn,
+        e.paid_to_vendor || "—",
+        e.payment_method || "CASH",
+        e.amount,
+        e.paid_by,
+        e.voucher_no || "—",
+        e.approval_status || "APPROVED",
+        e.status,
+        e.expense_date || e.created_at.slice(0, 10),
+      ]),
+    };
   }
 
   const supabase = getSupabaseServerClient();
@@ -882,26 +1127,6 @@ export async function generateAdminReport(
       title_bn: "ক্যাশ হ্যান্ডওভার রিপোর্ট",
       columns: ["প্রেরক", "গ্রহণকারী", "টাকা", "অবস্থা", "অনুমোদনকারী", "তারিখ"],
       rows: data.handovers.map((h) => [h.from_name_bn, h.to_name_bn, h.amount, h.status, h.confirmed_by_name || "—", h.created_at]),
-    };
-  }
-
-  if (key === "donations") {
-    const donations = await sbListDonations(supabase);
-    return {
-      key,
-      title_bn: "অনুদান ও স্পন্সরশিপ রিপোর্ট",
-      columns: ["দাতার নাম", "ধরন", "মাধ্যম", "টাকা", "রেফারেন্স", "অবস্থা", "তারিখ"],
-      rows: donations.map((d) => [d.donor_name, d.category, getPaymentMethodLabelBn(d.method), d.amount, d.reference || "—", d.status, d.created_at]),
-    };
-  }
-
-  if (key === "expenses") {
-    const expenses = await sbListExpenses(supabase);
-    return {
-      key,
-      title_bn: "খরচ (Expense) রিপোর্ট",
-      columns: ["ক্যাটাগরি", "শিরোনাম", "টাকা", "পরিশোধকারী", "ভাউচার", "অবস্থা", "তারিখ"],
-      rows: expenses.map((e) => [e.category, e.title_bn, e.amount, e.paid_by, e.voucher_no || "—", e.status, e.created_at]),
     };
   }
 

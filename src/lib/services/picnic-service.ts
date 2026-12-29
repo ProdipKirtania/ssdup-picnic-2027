@@ -5,7 +5,11 @@ import {
   lookupMockRegistrationStatus,
   registerMockFamily,
 } from "@/lib/mock/store";
-import { getActiveEventIdFromSupabase } from "@/lib/services/supabase-helpers";
+import { syncUnassignedSlotQrTokens } from "@/lib/services/ticket-service";
+import {
+  extractErrorMessage,
+  getActiveEventIdFromSupabase,
+} from "@/lib/services/supabase-helpers";
 import { getSupabaseServerClient } from "@/lib/supabase/server";
 import type {
   LookupRegistrationResult,
@@ -78,16 +82,72 @@ export async function submitFamilyRegistration(
     return registerMockFamily(payload);
   }
 
+  let activeEventId: string | null = null;
+  try {
+    activeEventId = await getActiveEventIdFromSupabase(supabase, payload.event_slug);
+    await syncUnassignedSlotQrTokens(supabase, activeEventId);
+  } catch {
+    // Let register_family handle missing/inactive event cleanly
+  }
+
   const { data, error } = await supabase.rpc("register_family", {
     p_payload: payload,
   });
 
   if (error) {
+    const msg = extractErrorMessage(error);
+    if (
+      (msg.includes("DUPLICATE_TRX_ID") || msg.includes("idx_payments_unique_trx")) &&
+      activeEventId &&
+      payload.payment.trx_id
+    ) {
+      try {
+        await supabase.from("audit_logs").insert({
+          event_id: activeEventId,
+          actor_type: "PUBLIC",
+          action: "DUPLICATE_TRX_ATTEMPT",
+          entity_type: "payments",
+          details: {
+            module: "FINANCE",
+            method: payload.payment.method,
+            trx_id: payload.payment.trx_id,
+            channel: "ONLINE_SELF",
+          },
+        });
+      } catch {
+        // Non-blocking audit insert
+      }
+    }
     throw error;
   }
 
+  const regResp = data as Omit<RegistrationResponse, "source">;
+  if (
+    !regResp.idempotent_replay &&
+    regResp.registration_id &&
+    (payload.payment.screenshot_url ||
+      payload.payment.payment_reference ||
+      payload.payment.payment_date ||
+      payload.members[0]?.name)
+  ) {
+    try {
+      await supabase
+        .from("payments")
+        .update({
+          payment_date: payload.payment.payment_date || undefined,
+          payment_reference: payload.payment.payment_reference || "",
+          screenshot_url: payload.payment.screenshot_url ?? null,
+          submitted_by_name:
+            payload.members[0]?.name || payload.members[0]?.phone || null,
+        })
+        .eq("registration_id", regResp.registration_id);
+    } catch {
+      // Non-blocking metadata update
+    }
+  }
+
   return {
-    ...(data as Omit<RegistrationResponse, "source">),
+    ...regResp,
     source: "supabase",
   };
 }

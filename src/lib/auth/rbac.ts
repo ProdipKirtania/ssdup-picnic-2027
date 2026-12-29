@@ -8,6 +8,7 @@ export const FINANCE_PERMISSIONS: AdminPermission[] = [
   "CASH_HANDOVER",
   "FINANCE_EXPENSES",
   "FINANCE_DONATIONS",
+  "FINANCE_SETTINGS",
 ];
 
 export function getRoleLabelBn(role: UserRole): string {

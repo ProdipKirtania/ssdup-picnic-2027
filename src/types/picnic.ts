@@ -157,6 +157,9 @@ export interface RegistrationPaymentInput {
   amount: number;
   sender_phone?: string;
   trx_id?: string;
+  payment_date?: string;
+  payment_reference?: string;
+  screenshot_url?: string | null;
 }
 
 export interface BuildingOption {

@@ -194,20 +194,20 @@ export default async function AdminDashboardPage() {
                 </p>
               </div>
               <div className="rounded-xl bg-amber-50 p-3 border border-amber-200">
-                <p className="text-xs text-amber-900">অনুদান ও স্পন্সরশিপ (পৃথক)</p>
+                <p className="text-xs text-amber-900">অনুদান ও স্পন্সর (প্রাপ্ত)</p>
                 <p className="mt-1 text-lg font-bold text-[#D97706]">
                   {formatBdt(summary.financial_summary.total_donations)}
                 </p>
               </div>
               <div className="rounded-xl bg-slate-50 p-3 border border-slate-200">
-                <p className="text-xs text-slate-600">মোট খরচ</p>
+                <p className="text-xs text-slate-600">মোট অনুমোদিত খরচ</p>
                 <p className="mt-1 text-lg font-bold text-slate-900">
                   {formatBdt(summary.financial_summary.total_expenses)}
                 </p>
               </div>
               <div className="col-span-2 rounded-xl bg-[#1E3A8A] p-3 text-white">
                 <p className="text-xs text-blue-200">
-                  নিট উদ্বৃত্ত / ঘাটতি (টিকিট আদায় + অনুদান − খরচ)
+                  নিট উদ্বৃত্ত / ঘাটতি (মোট যাচাইকৃত আয় − অনুমোদিত খরচ)
                 </p>
                 <p className="mt-1 text-xl font-bold text-amber-300">
                   {summary.financial_summary.net_surplus_deficit < 0 ? "-" : ""}

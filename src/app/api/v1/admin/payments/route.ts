@@ -16,7 +16,14 @@ export async function GET(req: NextRequest) {
   if (errorResponse) return errorResponse;
 
   const status = req.nextUrl.searchParams.get("status") || "ALL";
-  return NextResponse.json({ payments: await listPayments(status) }, { status: 200 });
+  const method = req.nextUrl.searchParams.get("method") || "ALL";
+  const q = req.nextUrl.searchParams.get("q") || "";
+  const from = req.nextUrl.searchParams.get("from") || "";
+  const to = req.nextUrl.searchParams.get("to") || "";
+  return NextResponse.json(
+    { payments: await listPayments({ status, method, q, from, to }) },
+    { status: 200 }
+  );
 }
 
 export async function POST(req: NextRequest) {

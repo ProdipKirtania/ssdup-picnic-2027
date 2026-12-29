@@ -118,6 +118,10 @@ export function RegistrationForm({
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>("BKASH_PRA");
   const [senderPhone, setSenderPhone] = useState("");
   const [trxId, setTrxId] = useState("");
+  const [paymentDate, setPaymentDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [paymentReference, setPaymentReference] = useState("");
+  const [screenshotUrl, setScreenshotUrl] = useState<string | null>(null);
+  const [uploadingScreenshot, setUploadingScreenshot] = useState(false);
   const [amountInput, setAmountInput] = useState("");
   const [amountEditedManually, setAmountEditedManually] = useState(false);
 
@@ -472,6 +476,10 @@ export function RegistrationForm({
               totalFee > 0 && paymentMethod !== "CASH"
                 ? normalizeDigits(trxId).trim().toUpperCase()
                 : "",
+            payment_date: paymentDate || undefined,
+            payment_reference: paymentReference.trim(),
+            screenshot_url:
+              totalFee > 0 && paymentMethod !== "CASH" ? screenshotUrl : null,
           },
         }),
       });
@@ -1527,6 +1535,85 @@ export function RegistrationForm({
                   {fieldErrors.payment_amount && (
                     <p className="mt-1 text-xs font-medium text-[#B91C1C]">
                       {fieldErrors.payment_amount}
+                    </p>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div>
+                    <label
+                      htmlFor="payment-date"
+                      className="mb-1.5 block text-xs font-bold text-slate-700"
+                    >
+                      পেমেন্টের তারিখ (ঐচ্ছিক)
+                    </label>
+                    <input
+                      id="payment-date"
+                      type="date"
+                      value={paymentDate}
+                      onChange={(e) => setPaymentDate(e.target.value)}
+                      className="min-h-[44px] w-full rounded-xl border border-slate-300 bg-white px-3 text-sm text-slate-900"
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="payment-reference"
+                      className="mb-1.5 block text-xs font-bold text-slate-700"
+                    >
+                      পেমেন্ট রেফারেন্স (ঐচ্ছিক)
+                    </label>
+                    <input
+                      id="payment-reference"
+                      type="text"
+                      value={paymentReference}
+                      onChange={(e) => setPaymentReference(e.target.value)}
+                      placeholder="যেমন: রেফারেন্স নোট"
+                      className="min-h-[44px] w-full rounded-xl border border-slate-300 bg-white px-3 text-sm text-slate-900"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="payment-screenshot"
+                    className="mb-1.5 block text-xs font-bold text-slate-700"
+                  >
+                    পেমেন্ট স্ক্রিনশট আপলোড (ঐচ্ছিক — সহায়ক প্রমাণ)
+                  </label>
+                  <input
+                    id="payment-screenshot"
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp"
+                    disabled={uploadingScreenshot}
+                    onChange={async (e) => {
+                      const f = e.target.files?.[0];
+                      if (!f) return;
+                      setUploadingScreenshot(true);
+                      try {
+                        const fd = new FormData();
+                        fd.append("file", f);
+                        const res = await fetch("/api/v1/payments/screenshot", {
+                          method: "POST",
+                          body: fd,
+                        });
+                        const data = await res.json();
+                        if (res.ok && data?.url) {
+                          setScreenshotUrl(data.url);
+                        } else {
+                          setFormError(data?.message_bn || "স্ক্রিনশট আপলোড হয়নি।");
+                        }
+                      } finally {
+                        setUploadingScreenshot(false);
+                      }
+                    }}
+                    className="block w-full rounded-xl border border-slate-300 bg-white p-2 text-xs text-slate-700"
+                  />
+                  {uploadingScreenshot && (
+                    <p className="mt-1 text-xs text-slate-500">স্ক্রিনশট আপলোড হচ্ছে...</p>
+                  )}
+                  {screenshotUrl && (
+                    <p className="mt-1 text-xs font-semibold text-emerald-700">
+                      ✓ স্ক্রিনশট সংযুক্ত হয়েছে (কমিটি ম্যানুয়ালি যাচাই করবেন)
                     </p>
                   )}
                 </div>
