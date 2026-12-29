@@ -6,9 +6,11 @@ import {
   CheckCircle2,
   Loader2,
   Plus,
+  QrCode,
   Trash2,
   UserPlus,
 } from "lucide-react";
+import { AdminQrScannerModal } from "@/components/admin/AdminQrScannerModal";
 import { BuildingSelect } from "@/components/BuildingSelect";
 import {
   formatBdt,
@@ -62,19 +64,22 @@ export function AssistedRegistrationForm({
   canPaperBook,
   canEnterPayment = true,
   initialChannel = "BOOTH_DIGITAL",
+  initialTicketCode = "",
 }: {
   feeTiers: FeeTier[];
   buildings?: BuildingOption[];
   canPaperBook: boolean;
   canEnterPayment?: boolean;
   initialChannel?: "COMMITTEE_BOOTH" | "PAPERBOOK" | "BOOTH_DIGITAL" | "WALK_IN" | "OFFLINE_BOOK" | "OFFLINE_PREPRINTED";
+  initialTicketCode?: string;
 }) {
   const [selectedBuildingId, setSelectedBuildingId] = useState("");
   const [customBuildingName, setCustomBuildingName] = useState("");
   const normalizedInitialChannel: "COMMITTEE_BOOTH" | "PAPERBOOK" =
     initialChannel === "PAPERBOOK" ||
     initialChannel === "OFFLINE_BOOK" ||
-    initialChannel === "OFFLINE_PREPRINTED"
+    initialChannel === "OFFLINE_PREPRINTED" ||
+    Boolean(initialTicketCode)
       ? "PAPERBOOK"
       : "COMMITTEE_BOOTH";
   const [channel, setChannel] = useState<"COMMITTEE_BOOTH" | "PAPERBOOK">(
@@ -82,7 +87,19 @@ export function AssistedRegistrationForm({
       ? "COMMITTEE_BOOTH"
       : normalizedInitialChannel
   );
-  const [members, setMembers] = useState<AssistedMemberDraft[]>([createDraft()]);
+  const [members, setMembers] = useState<AssistedMemberDraft[]>(() => {
+    const first = createDraft();
+    if (initialTicketCode) {
+      first.paper_serial = initialTicketCode.toUpperCase();
+    }
+    return [first];
+  });
+  const [scanModalMemberIdx, setScanModalMemberIdx] = useState<number | null>(null);
+  const [clientRequestId, setClientRequestId] = useState<string>(() =>
+    typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+      ? crypto.randomUUID()
+      : `adm-${Date.now()}`
+  );
   const [masterMethods, setMasterMethods] = useState<PaymentMethodMasterRecord[]>([]);
   const [bookWithoutPayment, setBookWithoutPayment] = useState(false);
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>("CASH");
@@ -177,6 +194,7 @@ export function AssistedRegistrationForm({
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
+          client_request_id: clientRequestId,
           channel,
           building_id: selectedBuildingId || null,
           custom_building_name: customBuildingName.trim(),
@@ -217,6 +235,11 @@ export function AssistedRegistrationForm({
       setTrxId("");
       setSenderPhone("");
       setNotes("");
+      setClientRequestId(
+        typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+          ? crypto.randomUUID()
+          : `adm-${Date.now()}`
+      );
     } catch {
       setError("নেটওয়ার্ক সমস্যা হয়েছে।");
     } finally {
@@ -367,16 +390,26 @@ export function AssistedRegistrationForm({
               <label className="mb-1 block text-xs font-bold text-[#286B50]">
                 প্রি-প্রিন্টেড Ticket ID / QR স্টিকার নম্বর (১–৫০০, যেমন: SSDUP-0015 বা 15) *
               </label>
-              <input
-                type="text"
-                required
-                value={m.paper_serial}
-                onChange={(e) =>
-                  updateMember(idx, { paper_serial: e.target.value })
-                }
-                placeholder="SSDUP-0015 অথবা 15"
-                className="min-h-[44px] w-full rounded-xl border border-amber-400 bg-amber-50/40 px-3 font-mono text-base font-bold uppercase"
-              />
+              <div className="flex flex-col gap-2 sm:flex-row">
+                <input
+                  type="text"
+                  required
+                  value={m.paper_serial}
+                  onChange={(e) =>
+                    updateMember(idx, { paper_serial: e.target.value })
+                  }
+                  placeholder="SSDUP-0015 অথবা 15"
+                  className="min-h-[44px] flex-1 rounded-xl border border-amber-400 bg-amber-50/40 px-3 font-mono text-base font-bold uppercase"
+                />
+                <button
+                  type="button"
+                  onClick={() => setScanModalMemberIdx(idx)}
+                  className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 rounded-xl bg-[#286B50] px-3.5 text-xs font-bold text-white shadow-xs hover:bg-[#1E533E]"
+                >
+                  <QrCode className="h-4 w-4" />
+                  <span>QR স্ক্যান ও যাচাই</span>
+                </button>
+              </div>
             </div>
           )}
 
@@ -609,6 +642,19 @@ export function AssistedRegistrationForm({
           </>
         )}
       </button>
+
+      <AdminQrScannerModal
+        open={scanModalMemberIdx !== null}
+        onClose={() => setScanModalMemberIdx(null)}
+        confirmAvailableLabelBn="এই Ticket ID যুক্ত করুন"
+        onSelectAvailable={(scan) => {
+          if (scanModalMemberIdx !== null && scan.ticket_code) {
+            updateMember(scanModalMemberIdx, { paper_serial: scan.ticket_code });
+            setChannel("PAPERBOOK");
+          }
+          setScanModalMemberIdx(null);
+        }}
+      />
     </form>
   );
 }

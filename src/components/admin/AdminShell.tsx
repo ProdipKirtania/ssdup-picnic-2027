@@ -5,12 +5,14 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   BarChart3,
+  Bell,
   BookOpen,
   Bus,
   ChevronDown,
   ChevronRight,
   ClipboardList,
   ExternalLink,
+  Grid3X3,
   History,
   Home,
   Image as ImageIcon,
@@ -29,6 +31,7 @@ import {
   Wallet,
   X,
 } from "lucide-react";
+import { NotificationBell } from "@/components/admin/NotificationBell";
 import { OrganizerLogo } from "@/components/OrganizerLogo";
 import {
   type AdminNavGroupKey,
@@ -36,7 +39,7 @@ import {
   getGroupedNavItems,
   getPermittedNavItems,
 } from "@/lib/auth/navigation";
-import { getRoleLabelBn } from "@/lib/auth/rbac";
+import { getRoleLabelBn, hasAnyPermission, isSuperAdmin } from "@/lib/auth/rbac";
 import type { AdminSessionUser } from "@/types/admin";
 
 interface AdminShellProps {
@@ -48,6 +51,7 @@ interface AdminShellProps {
 
 const NAV_ICONS: Record<AdminNavTabKey, typeof LayoutDashboard> = {
   dashboard: LayoutDashboard,
+  inventory: Grid3X3,
   registrations: ClipboardList,
   assisted: UserPlus,
   "paper-book": BookOpen,
@@ -58,6 +62,7 @@ const NAV_ICONS: Record<AdminNavTabKey, typeof LayoutDashboard> = {
   finance: Wallet,
   reports: BarChart3,
   audit: History,
+  notifications: Bell,
   committee: Users,
   "food-activities": UtensilsCrossed,
   content: ImageIcon,
@@ -249,6 +254,10 @@ export function AdminShell({
           </div>
 
           <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+            {(isSuperAdmin(user) ||
+              hasAnyPermission(user, ["NOTIFICATIONS_FINANCE", "NOTIFICATIONS_OPS"])) && (
+              <NotificationBell />
+            )}
             <button
               type="button"
               onClick={() => {

@@ -76,3 +76,91 @@ export interface TicketReconciliationSummary {
     due_amount_sum: number;
   };
 }
+
+export type AdminScanState =
+  | "AVAILABLE"
+  | "BOOKED"
+  | "PAYMENT_PENDING"
+  | "SOLD"
+  | "CANCELLED"
+  | "REVOKED"
+  | "INVALID";
+
+export interface InventoryScanResult {
+  found: boolean;
+  scan_state: AdminScanState;
+  can_sell: boolean;
+  message_bn: string;
+  ticket_code?: string;
+  ticket_seq?: number;
+  inventory_status?: TicketInventoryStatus;
+  qr_key_version?: number;
+  sales_channel?: string | null;
+  reserved_at?: string | null;
+  reserved_until?: string | null;
+  sold_at?: string | null;
+  registration_id?: string | null;
+  tracking_code?: string | null;
+  booking_status?: string | null;
+  payment_status?: string | null;
+  total_amount?: number | null;
+  paid_amount?: number | null;
+  due_amount?: number | null;
+  participant_name?: string | null;
+  participant_phone?: string | null;
+}
+
+export interface TicketSlotDetail {
+  slot: TicketInventoryRecord & {
+    booking_status?: string | null;
+    payment_deadline_at?: string | null;
+    tracking_code?: string | null;
+    participant_name?: string | null;
+    participant_phone?: string | null;
+    participant_age_label?: string | null;
+    food_preference?: string | null;
+    building_name_bn?: string | null;
+    created_by_name?: string | null;
+    payment_status?: string | null;
+    total_amount?: number | null;
+    paid_amount?: number | null;
+    due_amount?: number | null;
+  };
+  payments: Array<{
+    id: string;
+    method: string;
+    amount: number;
+    status: string;
+    trx_id: string | null;
+    submitted_by_name: string | null;
+    verified_by_name: string | null;
+    created_at: string;
+  }>;
+  lifecycle_logs: TicketLifecycleLogRecord[];
+}
+
+export type AdminNotificationEventType =
+  | "ONLINE_BOOKING_CREATED"
+  | "PAPERBOOK_SALE_CREATED"
+  | "BOOTH_BOOKING_CREATED"
+  | "PAYMENT_SUBMITTED"
+  | "PAYMENT_VERIFICATION_PENDING"
+  | "PAYMENT_APPROVED"
+  | "PAYMENT_REJECTED"
+  | "BOOKING_EXPIRED"
+  | "TICKET_CANCELLED";
+
+export interface AdminNotificationRecord {
+  id: string;
+  recipient_user_id: string;
+  event_type: AdminNotificationEventType;
+  title_bn: string;
+  message_bn: string;
+  related_ticket_code: string | null;
+  related_registration_id: string | null;
+  related_payment_id: string | null;
+  target_url: string;
+  event_key: string;
+  read_at: string | null;
+  created_at: string;
+}

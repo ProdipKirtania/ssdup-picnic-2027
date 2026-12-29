@@ -61,6 +61,7 @@ export const adminLoginSchema = z
 
 export const assistedRegistrationSchema = z
   .object({
+    client_request_id: z.string().trim().max(120).optional(),
     channel: z.enum([
       "COMMITTEE_BOOTH",
       "PAPERBOOK",

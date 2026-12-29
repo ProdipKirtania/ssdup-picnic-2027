@@ -8,11 +8,13 @@ import type { AdminSessionUser, UserRole } from "@/types/admin";
 
 export type AdminNavTabKey =
   | "dashboard"
+  | "inventory"
   | "registrations"
   | "assisted"
   | "paper-book"
   | "print"
   | "finance"
+  | "notifications"
   | "transport"
   | "checkin"
   | "raffle"
@@ -47,6 +49,21 @@ export const ADMIN_NAV_DEFINITIONS: AdminNavDefinition[] = [
     label: "ড্যাশবোর্ড",
     group: "core",
     isVisible: (user) => isSuperAdmin(user) || hasPermission(user, "DASHBOARD"),
+  },
+  {
+    key: "inventory",
+    href: "/admin/inventory",
+    label: "৫০০ টিকিট গ্রিড ও স্ক্যান",
+    group: "core",
+    isVisible: (user) =>
+      isSuperAdmin(user) ||
+      hasAnyPermission(user, [
+        "TICKET_INVENTORY_VIEW",
+        "PAPERBOOK_SCAN_SELL",
+        "TICKET_SEARCH",
+        "TICKET_PRINT",
+        "PAPER_BOOK",
+      ]),
   },
   {
     key: "registrations",
@@ -126,6 +143,15 @@ export const ADMIN_NAV_DEFINITIONS: AdminNavDefinition[] = [
     label: "অডিট লগ",
     group: "finance",
     isVisible: (user) => hasPermission(user, "AUDIT_LOGS"),
+  },
+  {
+    key: "notifications",
+    href: "/admin/notifications",
+    label: "নোটিফিকেশন ইতিহাস",
+    group: "cms",
+    isVisible: (user) =>
+      isSuperAdmin(user) ||
+      hasAnyPermission(user, ["NOTIFICATIONS_FINANCE", "NOTIFICATIONS_OPS"]),
   },
   {
     key: "committee",

@@ -125,19 +125,19 @@ export function PaperBookManager({
       {/* Reconciliation KPIs */}
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-          <p className="text-xs text-slate-600">মোট পেপার বুক (৫০১–১০০০)</p>
+          <p className="text-xs text-slate-600">কেন্দ্রীয় ৫০০ পুল (লিগ্যাসি বই)</p>
           <p className="mt-1 text-2xl font-bold text-[#1E3A8A]">
             {toBengaliDigits(data.summary.total)}
           </p>
         </div>
         <div className="rounded-2xl border border-emerald-200 bg-white p-4 shadow-sm">
-          <p className="text-xs text-emerald-800">বিক্রিত ও ডিজিটাইজড</p>
+          <p className="text-xs text-emerald-800">ডিজিটাইজড</p>
           <p className="mt-1 text-2xl font-bold text-emerald-700">
             {toBengaliDigits(data.summary.sold)}
           </p>
         </div>
         <div className="rounded-2xl border border-amber-200 bg-white p-4 shadow-sm">
-          <p className="text-xs text-amber-900">অবিক্রিত / অবশিষ্ট</p>
+          <p className="text-xs text-amber-900">অবশিষ্ট</p>
           <p className="mt-1 text-2xl font-bold text-[#D97706]">
             {toBengaliDigits(data.summary.available)}
           </p>
@@ -153,11 +153,18 @@ export function PaperBookManager({
       {canManageBooks && (
         <div className="flex flex-wrap gap-2">
           <Link
-            href="/admin/assisted-registration?channel=OFFLINE_PREPRINTED"
+            href="/admin/assisted-registration?channel=PAPERBOOK"
             className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-[#B91C1C] px-4 text-sm font-bold text-white hover:bg-[#991B1B]"
           >
             <UserPlus className="h-4 w-4" />
-            <span>প্রি-প্রিন্টেড অফলাইন টিকিট ডিজিটাইজ করুন (SSDUP-0001..0500)</span>
+            <span>QR স্ক্যান ও পেপার বুক নিবন্ধন (SSDUP-0001..0500)</span>
+          </Link>
+          <Link
+            href="/admin/inventory"
+            className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-[#1E3A8A] px-4 text-sm font-bold text-white hover:bg-[#1E3A8A]/90"
+          >
+            <BookOpen className="h-4 w-4" />
+            <span>৫০০ টিকিট লাইভ গ্রিড দেখুন</span>
           </Link>
           <Link
             href="/admin/print?mode=qr-stickers"

@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { hasPermission } from "@/lib/auth/rbac";
+import { hasAnyPermission, hasPermission } from "@/lib/auth/rbac";
 import { requireAdminApiAccess } from "@/lib/auth/session";
 import {
   handleAdminApiError,
@@ -66,7 +66,7 @@ export async function POST(req: NextRequest) {
     if (
       (parsed.data.channel === "OFFLINE_BOOK" ||
         parsed.data.channel === "PAPERBOOK") &&
-      !hasPermission(user, "PAPER_BOOK")
+      !hasAnyPermission(user, ["PAPER_BOOK", "PAPERBOOK_SCAN_SELL"])
     ) {
       return NextResponse.json(
         {

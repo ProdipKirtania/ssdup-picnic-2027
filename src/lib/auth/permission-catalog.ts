@@ -108,6 +108,16 @@ export const PERMISSION_TREE: PermissionCategoryGroup[] = [
         description_bn: "টিকিট/ট্র্যাকিং নম্বর খোঁজা ও QR বৈধতা যাচাই",
       },
       {
+        code: "TICKET_INVENTORY_VIEW",
+        label_bn: "৫০০ টিকিট ভিজ্যুয়াল ইনভেন্টরি গ্রিড",
+        description_bn: "৫০০টি টিকিটের লাইভ খালি/বুকড/বিক্রিত স্ট্যাটাস গ্রিড দেখা",
+      },
+      {
+        code: "PAPERBOOK_SCAN_SELL",
+        label_bn: "QR স্ক্যান করে পেপার বুক বিক্রয় (Scan & Sell)",
+        description_bn: "ফিজিক্যাল QR স্টিকার স্ক্যান করে পেপার বুক টিকিট বিক্রি",
+      },
+      {
         code: "TICKET_PRINT",
         label_bn: "টিকিট ও A4 QR প্রিন্ট ইঞ্জিন",
         description_bn: "A4 QR স্টিকার শিট, বাল্ক প্রিন্ট ও রিপ্রিন্ট",
@@ -160,6 +170,16 @@ export const PERMISSION_TREE: PermissionCategoryGroup[] = [
         code: "COMMUNICATION",
         label_bn: "যোগাযোগ ও নোটিশ",
         description_bn: "ইভেন্ট নোটিশ ও ঘোষণা প্রকাশ",
+      },
+      {
+        code: "NOTIFICATIONS_FINANCE",
+        label_bn: "পেমেন্ট ও আর্থিক রিয়েল-টাইম নোটিফিকেশন",
+        description_bn: "পেমেন্ট সাবমিশন, অনুমোদন ও হিসাব সংক্রান্ত সতর্কতা পাওয়া",
+      },
+      {
+        code: "NOTIFICATIONS_OPS",
+        label_bn: "বুকিং ও অপারেশনস রিয়েল-টাইম নোটিফিকেশন",
+        description_bn: "নতুন অনলাইন/পেপারবুক বুকিং ও মেয়াদোত্তীর্ণ টিকিট সতর্কতা পাওয়া",
       },
       {
         code: "AUDIT_LOGS",
@@ -228,6 +248,8 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<UserRole, AdminPermission[]> = {
     "REGISTRATION",
     "ASSISTED_REGISTRATION",
     "TICKET_SEARCH",
+    "TICKET_INVENTORY_VIEW",
+    "PAPERBOOK_SCAN_SELL",
     "TICKET_PRINT",
     "PAPER_BOOK",
     "CHECKIN",
@@ -248,6 +270,8 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<UserRole, AdminPermission[]> = {
     "FINANCE_EXPENSES",
     "FINANCE_DONATIONS",
     "REPORTS",
+    "TICKET_INVENTORY_VIEW",
+    "NOTIFICATIONS_FINANCE",
   ],
   TICKET_ASSISTANT: [
     "DASHBOARD",
@@ -255,6 +279,8 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<UserRole, AdminPermission[]> = {
     "REGISTRATION",
     "ASSISTED_REGISTRATION",
     "TICKET_SEARCH",
+    "TICKET_INVENTORY_VIEW",
+    "PAPERBOOK_SCAN_SELL",
   ],
   VOLUNTEER: ["DASHBOARD", "DASHBOARD_OPS", "CHECKIN"],
 };

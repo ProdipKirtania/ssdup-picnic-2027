@@ -600,6 +600,7 @@ export async function sbRegisterCommitteeFamily(
   supabase: SupabaseClient,
   actor: AdminSessionUser,
   input: {
+    client_request_id?: string;
     channel: RegistrationChannel;
     building_id?: string | null;
     custom_building_name?: string;
@@ -619,6 +620,74 @@ export async function sbRegisterCommitteeFamily(
   }
 ): Promise<AdminRegistrationRecord> {
   const eventId = await getActiveEventIdFromSupabase(supabase);
+  await syncUnassignedSlotQrTokens(supabase, eventId);
+
+  const preferredSeqs = input.preferred_ticket_seqs ?? input.paper_serials ?? null;
+  const normalizedMethod =
+    input.payment.method === "BKASH_PRA" ? "BKASH" : input.payment.method;
+
+  // Attempt atomic SECURITY DEFINER RPC (027) first for full transaction guarantee
+  const { data: rpcRes, error: rpcErr } = await supabase.rpc(
+    "rpc_register_committee_or_paperbook",
+    {
+      p_payload: {
+        client_request_id: input.client_request_id || null,
+        actor_id: actor.id.startsWith("env-") ? null : actor.id,
+        actor_role: actor.role,
+        actor_name: actor.name_bn,
+        channel: input.channel,
+        building_id: input.building_id || null,
+        custom_building_name: input.custom_building_name || "",
+        members: input.members,
+        preferred_ticket_seqs: preferredSeqs,
+        payment: {
+          ...input.payment,
+          method: normalizedMethod,
+        },
+      },
+    }
+  );
+
+  if (!rpcErr && rpcRes?.tracking_code) {
+    const list = await sbListAdminRegistrations(supabase, {
+      query: String(rpcRes.tracking_code),
+      includeFinance: true,
+    });
+    if (list[0]) return list[0];
+  }
+  if (rpcErr) {
+    const msg = extractErrorMessage(rpcErr);
+    if (msg.includes("DUPLICATE_TRX_ID")) {
+      throw new MockStoreError(
+        "DUPLICATE_TRX_ID",
+        "এই ট্রানজেকশন আইডি (TrxID) ইতিপূর্বে ব্যবহৃত হয়েছে।",
+        409
+      );
+    }
+    if (msg.includes("TICKET_UNAVAILABLE")) {
+      throw new MockStoreError(
+        "TICKET_UNAVAILABLE",
+        "নির্বাচিত টিকিট নম্বরটি খালি নেই বা ইতিমধ্যে বরাদ্দ হয়েছে।",
+        409
+      );
+    }
+    if (msg.includes("INVENTORY_EXHAUSTED")) {
+      throw new MockStoreError(
+        "INVENTORY_EXHAUSTED",
+        "দুঃখিত! নির্ধারিত ৫০০টি টিকিটের কোটা পূর্ণ হয়ে গেছে।",
+        409
+      );
+    }
+    if (msg.includes("PAYMENT_METHOD_INACTIVE")) {
+      throw new MockStoreError(
+        "PAYMENT_METHOD_INACTIVE",
+        "নির্বাচিত পেমেন্ট মাধ্যমটি বর্তমানে সক্রিয় নয়।",
+        400
+      );
+    }
+  }
+
+  // Fallback compatibility path if 027 SQL RPC is not yet deployed
   const { data: tiers } = await supabase
     .from("fee_structures")
     .select("*")
@@ -641,11 +710,11 @@ export async function sbRegisterCommitteeFamily(
 
   const normalizedTrx = input.payment.trx_id?.trim().toUpperCase() || "";
   const isDigital =
-    input.payment.method === "BKASH_PRA" ||
-    input.payment.method === "NAGAD" ||
-    input.payment.method === "ROCKET" ||
-    input.payment.method === "BANK" ||
-    input.payment.method === "OTHER";
+    normalizedMethod === "BKASH" ||
+    normalizedMethod === "NAGAD" ||
+    normalizedMethod === "ROCKET" ||
+    normalizedMethod === "BANK" ||
+    normalizedMethod === "OTHER";
 
   if (input.payment.amount > 0 && isDigital && normalizedTrx) {
     const { data: existingTrx } = await supabase
@@ -700,10 +769,12 @@ export async function sbRegisterCommitteeFamily(
     trackingCode = `ANV27-${Date.now().toString(36).toUpperCase()}`;
   }
 
+  const isCashAutoVerify =
+    (normalizedMethod === "CASH" || normalizedMethod === "SPONSORED") &&
+    (actor.role === "HISHAB" || actor.role === "SUPER_ADMIN");
+
   const isInstantConfirmed =
-    totalAmount === 0 ||
-    ((input.payment.method === "CASH" || input.payment.method === "SPONSORED") &&
-      input.payment.amount >= totalAmount);
+    totalAmount === 0 || (isCashAutoVerify && input.payment.amount >= totalAmount);
 
   const initRegStatus: RegistrationStatus = isInstantConfirmed ? "CONFIRMED" : "PENDING";
   const initPayStatus: PaymentStatus =
@@ -711,7 +782,7 @@ export async function sbRegisterCommitteeFamily(
       ? "FREE"
       : input.payment.amount <= 0
         ? "UNPAID"
-        : input.payment.method === "CASH" || input.payment.method === "SPONSORED"
+        : isCashAutoVerify
           ? input.payment.amount >= totalAmount
             ? "PAID"
             : "PARTIAL"
@@ -784,7 +855,7 @@ export async function sbRegisterCommitteeFamily(
     .order("member_order", { ascending: true });
   if (partErr || !partRows) throw partErr || new Error("Failed to insert participants");
 
-  const preferredSeqs = input.preferred_ticket_seqs ?? input.paper_serials ?? null;
+  const fallbackPreferredSeqs = input.preferred_ticket_seqs ?? input.paper_serials ?? null;
   const targetInvStatus =
     isInstantConfirmed || initPayStatus === "PAID" || initPayStatus === "FREE"
       ? "SOLD"
@@ -798,7 +869,7 @@ export async function sbRegisterCommitteeFamily(
     p_participant_ids: partRows.map((p) => p.id),
     p_channel: input.channel,
     p_target_status: targetInvStatus,
-    p_preferred_seqs: preferredSeqs,
+    p_preferred_seqs: fallbackPreferredSeqs,
     p_actor_type: actor.role,
     p_actor_name: actor.name_bn,
   });
@@ -828,15 +899,14 @@ export async function sbRegisterCommitteeFamily(
   }
 
   if (totalAmount > 0 && input.payment.amount > 0) {
-    const instantPay =
-      input.payment.method === "CASH" || input.payment.method === "SPONSORED";
+    const instantPay = isCashAutoVerify;
     const { data: payRow, error: payErr } = await supabase
       .from("payments")
       .insert({
         event_id: eventId,
         registration_id: regRow.id,
         family_id: famRow.id,
-        method: input.payment.method,
+        method: normalizedMethod,
         amount: input.payment.amount,
         sender_phone: input.payment.sender_phone ?? "",
         trx_id: normalizedTrx || null,
@@ -856,7 +926,7 @@ export async function sbRegisterCommitteeFamily(
       .single();
     if (payErr) throw payErr;
 
-    if (input.payment.method === "CASH" && payRow) {
+    if (normalizedMethod === "CASH" && payRow) {
       await supabase.from("cash_ledger").insert({
         event_id: eventId,
         collector_user_id: actor.id,

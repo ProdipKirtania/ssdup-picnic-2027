@@ -94,13 +94,19 @@ import {
   computeRafflePoolHash,
   cryptographicShuffle,
 } from "@/lib/raffle-engine";
+import { emitAdminRealtimePulse } from "@/lib/realtime-bus";
 import { deriveUnifiedSlotQrToken, hashQrToken as sharedHashQrToken } from "@/lib/qr-identity";
 import { extractQrTokenFromInput } from "@/lib/ticket-url";
 import type {
+  AdminNotificationEventType,
+  AdminNotificationRecord,
+  AdminScanState,
+  InventoryScanResult,
   TicketInventoryRecord,
   TicketInventoryStatus,
   TicketLifecycleLogRecord,
   TicketReconciliationSummary,
+  TicketSlotDetail,
 } from "@/types/inventory";
 import type {
   AdminReportKey,
@@ -337,6 +343,7 @@ interface MockDbState {
   raffleWinners?: RaffleWinnerRecord[];
   rolePermissions?: Record<UserRole, MockRolePermissionRecord>;
   users?: MockUserRecord[];
+  notifications?: AdminNotificationRecord[];
 }
 
 const DATA_DIR = path.join(process.cwd(), ".data");
@@ -501,7 +508,17 @@ function ensureRbacState(state: MockDbState): void {
       };
     } else if (r === "SUPER_ADMIN") {
       state.rolePermissions[r].permissions = [...ALL_PERMISSIONS];
+    } else if (state.rolePermissions[r].updated_by_name === "System Default") {
+      const merged = new Set([
+        ...state.rolePermissions[r].permissions,
+        ...DEFAULT_ROLE_PERMISSIONS[r],
+      ]);
+      state.rolePermissions[r].permissions = Array.from(merged) as AdminPermission[];
     }
+  }
+
+  if (!Array.isArray(state.notifications)) {
+    state.notifications = [];
   }
 
   if (!Array.isArray(state.users)) {
@@ -1162,6 +1179,87 @@ function ensureTicketAndQrForParticipant(
   return { ticket, qrToken, mutated };
 }
 
+function getEffectivePermissionsForMockUser(
+  state: MockDbState,
+  u: MockUserRecord
+): AdminPermission[] {
+  if (u.role_code === "SUPER_ADMIN") return [...ALL_PERMISSIONS];
+  if (u.permission_mode === "CUSTOM") return u.permissions || [];
+  return (
+    state.rolePermissions?.[u.role_code]?.permissions ||
+    DEFAULT_ROLE_PERMISSIONS[u.role_code] ||
+    []
+  );
+}
+
+function dispatchMockNotification(
+  state: MockDbState,
+  input: {
+    event_type: AdminNotificationEventType;
+    title_bn: string;
+    message_bn: string;
+    related_ticket_code?: string | null;
+    related_registration_id?: string | null;
+    related_payment_id?: string | null;
+    target_url: string;
+    event_key: string;
+    audience: "FINANCE" | "OPS" | "BOTH";
+  }
+): void {
+  if (!Array.isArray(state.notifications)) {
+    state.notifications = [];
+  }
+  const now = new Date().toISOString();
+  const recipientIds: string[] = [];
+
+  for (const u of state.users || []) {
+    if (!u.is_active) continue;
+    const perms = getEffectivePermissionsForMockUser(state, u);
+    const eligible =
+      u.role_code === "SUPER_ADMIN" ||
+      (input.audience === "FINANCE" && perms.includes("NOTIFICATIONS_FINANCE")) ||
+      (input.audience === "OPS" && perms.includes("NOTIFICATIONS_OPS")) ||
+      (input.audience === "BOTH" &&
+        (perms.includes("NOTIFICATIONS_FINANCE") ||
+          perms.includes("NOTIFICATIONS_OPS")));
+    if (!eligible) continue;
+
+    const exists = state.notifications.some(
+      (n) => n.recipient_user_id === u.id && n.event_key === input.event_key
+    );
+    if (exists) continue;
+
+    state.notifications.unshift({
+      id: crypto.randomUUID(),
+      recipient_user_id: u.id,
+      event_type: input.event_type,
+      title_bn: input.title_bn,
+      message_bn: input.message_bn,
+      related_ticket_code: input.related_ticket_code ?? null,
+      related_registration_id: input.related_registration_id ?? null,
+      related_payment_id: input.related_payment_id ?? null,
+      target_url: input.target_url,
+      event_key: input.event_key,
+      read_at: null,
+      created_at: now,
+    });
+    recipientIds.push(u.id);
+  }
+
+  if (state.notifications.length > 500) {
+    state.notifications = state.notifications.slice(0, 500);
+  }
+
+  if (recipientIds.length > 0) {
+    emitAdminRealtimePulse({
+      type: "NOTIFICATION_CREATED",
+      event_type: input.event_type,
+      ticket_code: input.related_ticket_code ?? null,
+      recipient_user_ids: recipientIds,
+    });
+  }
+}
+
 export function sweepExpiredMockReservations(
   state: MockDbState,
   nowIso = new Date().toISOString()
@@ -1279,7 +1377,28 @@ export function sweepExpiredMockReservations(
           total_amount: reg.total_amount,
         }
       );
+      const firstReleasedTicket =
+        state.ticketLifecycleLogs.find(
+          (l) =>
+            l.new_status === "AVAILABLE" &&
+            (l.metadata as { previous_registration_id?: string })
+              ?.previous_registration_id === reg.id
+        )?.ticket_code ?? null;
+      dispatchMockNotification(state, {
+        event_type: "BOOKING_EXPIRED",
+        title_bn: "৪৮ ঘণ্টা মেয়াদোত্তীর্ণ বুকিং রিলিজ",
+        message_bn: `${firstReleasedTicket || "অপরিশোধিত"} বুকিংয়ের ৪৮ ঘণ্টা সময় শেষ হওয়ায় টিকিট পুনরায় খালি হয়েছে।`,
+        related_ticket_code: firstReleasedTicket,
+        related_registration_id: reg.id,
+        target_url: "/admin/inventory",
+        event_key: `expired:${reg.id}`,
+        audience: "OPS",
+      });
     }
+  }
+
+  if (releasedCount > 0 || expiredRegistrationIds.length > 0) {
+    emitAdminRealtimePulse({ type: "INVENTORY_CHANGED" });
   }
 
   return { releasedCount, expiredRegistrationIds };
@@ -2223,9 +2342,11 @@ export function registerMockFamily(
     nowIso: now,
   });
 
+  let createdOnlinePayId: string | null = null;
   if (totalAmount > 0 && isDigitalMethod && normalizedTrx) {
+    createdOnlinePayId = crypto.randomUUID();
     state.payments.push({
-      id: crypto.randomUUID(),
+      id: createdOnlinePayId,
       event_id: DEFAULT_EVENT.id,
       registration_id: registrationId,
       family_id: familyId,
@@ -2266,6 +2387,31 @@ export function registerMockFamily(
     participantsOut[i].qr_token = ensured.qrToken?.token ?? null;
     participantsOut[i].is_paper_book = false;
   }
+  const firstCode = reservedSlots[0]?.ticket_code || trackingCode;
+  dispatchMockNotification(state, {
+    event_type: "ONLINE_BOOKING_CREATED",
+    title_bn: "নতুন অনলাইন বুকিং",
+    message_bn: `${firstCode} (${payload.members.length}টি টিকিট) — অনলাইনে সংরক্ষিত হয়েছে।`,
+    related_ticket_code: reservedSlots[0]?.ticket_code ?? null,
+    related_registration_id: registrationId,
+    related_payment_id: createdOnlinePayId,
+    target_url: `/admin/inventory?ticket=${encodeURIComponent(firstCode)}`,
+    event_key: `reg-online:${registrationId}`,
+    audience: "OPS",
+  });
+  if (createdOnlinePayId) {
+    dispatchMockNotification(state, {
+      event_type: "PAYMENT_SUBMITTED",
+      title_bn: "নতুন অনলাইন পেমেন্ট জমা",
+      message_bn: `${firstCode}-এর জন্য ৳${payload.payment.amount} (${providerKey}) যাচাইয়ের অপেক্ষায়।`,
+      related_ticket_code: reservedSlots[0]?.ticket_code ?? null,
+      related_registration_id: registrationId,
+      related_payment_id: createdOnlinePayId,
+      target_url: "/admin/finance?tab=verify",
+      event_key: `pay-submit:${createdOnlinePayId}`,
+      audience: "BOTH",
+    });
+  }
   appendAudit(
     state,
     { type: "PUBLIC", id: null, name: payload.members[0].name },
@@ -2281,6 +2427,10 @@ export function registerMockFamily(
     }
   );
   saveState(state);
+  emitAdminRealtimePulse({
+    type: "INVENTORY_CHANGED",
+    ticket_code: reservedSlots[0]?.ticket_code ?? null,
+  });
 
   return {
     idempotent_replay: false,
@@ -2440,6 +2590,19 @@ export function submitMockPayLaterPayment(input: {
   const ticketCodes = state.participants
     .filter((p) => p.registration_id === reg!.id)
     .map((p) => p.ticket_code || formatCanonicalTicketCode(p.ticket_serial));
+  const latestPay = state.payments[state.payments.length - 1];
+
+  dispatchMockNotification(state, {
+    event_type: "PAYMENT_SUBMITTED",
+    title_bn: "বকেয়া বুকিংয়ের পেমেন্ট জমা",
+    message_bn: `${ticketCodes[0] || family.tracking_code}-এর ৳${input.amount} (${providerKey}) যাচাইয়ের অপেক্ষায়।`,
+    related_ticket_code: ticketCodes[0] ?? null,
+    related_registration_id: reg.id,
+    related_payment_id: latestPay?.id ?? null,
+    target_url: "/admin/finance?tab=verify",
+    event_key: `pay-later:${latestPay?.id || crypto.randomUUID()}`,
+    audience: "BOTH",
+  });
 
   appendAudit(
     state,
@@ -2458,6 +2621,10 @@ export function submitMockPayLaterPayment(input: {
   );
 
   saveState(state);
+  emitAdminRealtimePulse({
+    type: "INVENTORY_CHANGED",
+    ticket_code: ticketCodes[0] ?? null,
+  });
   return {
     tracking_code: family.tracking_code,
     booking_status: reg.booking_status || "PENDING_VERIFICATION",
@@ -3132,6 +3299,7 @@ export function listMockAdminRegistrations(options: {
 export function registerMockCommitteeFamily(
   actor: AdminSessionUser,
   input: {
+    client_request_id?: string;
     channel: RegistrationChannel;
     building_id?: string | null;
     custom_building_name?: string;
@@ -3151,6 +3319,15 @@ export function registerMockCommitteeFamily(
   }
 ): AdminRegistrationRecord {
   const state = loadState();
+  const clientReqId = input.client_request_id?.trim();
+  if (clientReqId) {
+    const existingReg = state.registrations.find(
+      (r) => r.client_request_id === clientReqId
+    );
+    if (existingReg) {
+      return hydrateAdminRegistration(state, existingReg, true);
+    }
+  }
   const tierMap = new Map(DEFAULT_FEE_TIERS.map((t) => [t.code, t]));
 
   let totalAmount = 0;
@@ -3375,7 +3552,7 @@ export function registerMockCommitteeFamily(
   recalculateRegistrationTotals(state, reg);
 
   // Atomically reserve or assign from unified 500-ticket inventory BEFORE saving registration
-  reserveOrAssignUnifiedMockTickets(state, {
+  const assignedAdminSlots = reserveOrAssignUnifiedMockTickets(state, {
     reg,
     participants: createdParticipants,
     channel: input.channel,
@@ -3384,9 +3561,50 @@ export function registerMockCommitteeFamily(
     nowIso: now,
   });
 
+  if (clientReqId) {
+    reg.client_request_id = clientReqId;
+  }
   state.families.push(family);
   state.registrations.push(reg);
   state.participants.push(...createdParticipants);
+
+  const firstAdminCode = assignedAdminSlots[0]?.ticket_code || trackingCode;
+  const isPaperSale =
+    input.channel === "PAPERBOOK" ||
+    input.channel === "OFFLINE_BOOK" ||
+    input.channel === "OFFLINE_PREPRINTED";
+  dispatchMockNotification(state, {
+    event_type: isPaperSale ? "PAPERBOOK_SALE_CREATED" : "BOOTH_BOOKING_CREATED",
+    title_bn: isPaperSale ? "নতুন পেপারবুক বিক্রয়" : "নতুন কমিটি বুথ নিবন্ধন",
+    message_bn: `${firstAdminCode} (${input.members.length} জন) — ${actor.name_bn}।`,
+    related_ticket_code: assignedAdminSlots[0]?.ticket_code ?? null,
+    related_registration_id: registrationId,
+    related_payment_id:
+      reg.payment_status === "PENDING_VERIFICATION"
+        ? state.payments[state.payments.length - 1]?.id ?? null
+        : null,
+    target_url: `/admin/inventory?ticket=${encodeURIComponent(firstAdminCode)}`,
+    event_key: `reg-admin:${registrationId}`,
+    audience: "OPS",
+  });
+  if (
+    totalAmount > 0 &&
+    input.payment.amount > 0 &&
+    reg.payment_status === "PENDING_VERIFICATION"
+  ) {
+    const latestPay = state.payments[state.payments.length - 1];
+    dispatchMockNotification(state, {
+      event_type: "PAYMENT_VERIFICATION_PENDING",
+      title_bn: "পেমেন্ট অনুমোদনের অপেক্ষায়",
+      message_bn: `${firstAdminCode}-এর ৳${input.payment.amount} পেমেন্ট হিসাব অনুমোদনের অপেক্ষায়।`,
+      related_ticket_code: assignedAdminSlots[0]?.ticket_code ?? null,
+      related_registration_id: registrationId,
+      related_payment_id: latestPay?.id ?? null,
+      target_url: "/admin/finance?tab=verify",
+      event_key: `pay-pending:${latestPay?.id || registrationId}`,
+      audience: "FINANCE",
+    });
+  }
 
   appendAudit(
     state,
@@ -3403,6 +3621,10 @@ export function registerMockCommitteeFamily(
   );
 
   saveState(state);
+  emitAdminRealtimePulse({
+    type: "INVENTORY_CHANGED",
+    ticket_code: assignedAdminSlots[0]?.ticket_code ?? null,
+  });
   return hydrateAdminRegistration(state, reg, true);
 }
 
@@ -3467,6 +3689,21 @@ export function updateMockRegistrationStatus(
     recalculateRegistrationTotals(state, reg);
   }
 
+  if (status === "VOID" || status === "REJECTED") {
+    const firstCode =
+      state.participants.find((p) => p.registration_id === reg.id)?.ticket_code || null;
+    dispatchMockNotification(state, {
+      event_type: "TICKET_CANCELLED",
+      title_bn: "টিকিট ও নিবন্ধন বাতিল",
+      message_bn: `${firstCode || reg.id} বাতিল করা হয়েছে (${reason || status})।`,
+      related_ticket_code: firstCode,
+      related_registration_id: reg.id,
+      target_url: "/admin/inventory",
+      event_key: `reg-cancel:${reg.id}:${status}`,
+      audience: "OPS",
+    });
+  }
+
   appendAudit(
     state,
     { type: actor.role, id: actor.id, name: actor.name_bn },
@@ -3477,6 +3714,7 @@ export function updateMockRegistrationStatus(
   );
 
   saveState(state);
+  emitAdminRealtimePulse({ type: "INVENTORY_CHANGED" });
   return hydrateAdminRegistration(state, reg, true);
 }
 
@@ -3764,7 +4002,25 @@ export function verifyMockPayment(
     }
   );
 
+  dispatchMockNotification(state, {
+    event_type: decision === "VERIFIED" ? "PAYMENT_APPROVED" : "PAYMENT_REJECTED",
+    title_bn: decision === "VERIFIED" ? "পেমেন্ট অনুমোদিত" : "পেমেন্ট প্রত্যাখ্যাত",
+    message_bn: `${linkedTicketCodes[0] || "টিকিট"}-এর ৳${payment.amount} পেমেন্ট ${
+      decision === "VERIFIED" ? "অনুমোদন করেছেন" : "বাতিল করেছেন"
+    } ${actor.name_bn}।`,
+    related_ticket_code: linkedTicketCodes[0] ?? null,
+    related_registration_id: payment.registration_id,
+    related_payment_id: payment.id,
+    target_url: `/admin/inventory?ticket=${encodeURIComponent(linkedTicketCodes[0] || "")}`,
+    event_key: `pay-decided:${payment.id}:${decision}:${now}`,
+    audience: "FINANCE",
+  });
+
   saveState(state);
+  emitAdminRealtimePulse({
+    type: "INVENTORY_CHANGED",
+    ticket_code: linkedTicketCodes[0] ?? null,
+  });
   return listMockPayments().find((p) => p.id === payment.id)!;
 }
 
@@ -3831,7 +4087,19 @@ export function reverseOrVoidMockPayment(
     { previous_status: prevStatus, amount: payment.amount, reason }
   );
 
+  dispatchMockNotification(state, {
+    event_type: "PAYMENT_REJECTED",
+    title_bn: actionType === "REFUNDED" ? "পেমেন্ট রিফান্ড হয়েছে" : "পেমেন্ট ভয়েড করা হয়েছে",
+    message_bn: `৳${payment.amount} পেমেন্ট ${actionType} করেছেন ${actor.name_bn} (${reason || ""})।`,
+    related_registration_id: payment.registration_id,
+    related_payment_id: payment.id,
+    target_url: "/admin/finance",
+    event_key: `pay-rev:${payment.id}:${actionType}`,
+    audience: "FINANCE",
+  });
+
   saveState(state);
+  emitAdminRealtimePulse({ type: "INVENTORY_CHANGED" });
   return listMockPayments().find((p) => p.id === payment.id)!;
 }
 
@@ -8428,6 +8696,8 @@ export function getMockTicketInventoryOverview(includeFinance = false): {
     total: number;
     available: number;
     reserved: number;
+    booked: number;
+    pending_approval: number;
     sold: number;
     cancelled: number;
     reservation_ttl_minutes: number;
@@ -8435,8 +8705,12 @@ export function getMockTicketInventoryOverview(includeFinance = false): {
   items: Array<
     TicketInventoryRecord & {
       participant_name: string | null;
+      participant_phone: string | null;
       tracking_code: string | null;
+      booking_status: string | null;
+      payment_deadline_at: string | null;
       payment_status: PaymentStatus | null;
+      created_by_name: string | null;
     }
   >;
   recent_logs: TicketLifecycleLogRecord[];
@@ -8453,26 +8727,273 @@ export function getMockTicketInventoryOverview(includeFinance = false): {
     const p = inv.participant_id ? partMap.get(inv.participant_id) : null;
     const reg = inv.registration_id ? regMap.get(inv.registration_id) : null;
     const fam = reg ? famMap.get(reg.family_id) : null;
+    const bStatus = reg ? deriveBookingStatus(state, reg) : null;
     return {
       ...inv,
       participant_name: p?.name ?? null,
+      participant_phone: includeFinance && p ? p.phone : null,
       tracking_code: fam?.tracking_code ?? null,
+      booking_status: bStatus,
+      payment_deadline_at: reg?.payment_deadline_at ?? inv.reserved_until ?? null,
       payment_status: includeFinance && reg ? reg.payment_status : null,
+      created_by_name: reg?.created_by_name ?? null,
     };
   });
+
+  const reservedItems = items.filter((i) => i.inventory_status === "RESERVED");
+  const pendingApproval = reservedItems.filter(
+    (i) =>
+      i.booking_status === "PENDING_VERIFICATION" ||
+      i.payment_status === "PENDING_VERIFICATION" ||
+      i.payment_status === "PARTIAL"
+  ).length;
 
   return {
     summary: {
       total: items.length,
       available: items.filter((i) => i.inventory_status === "AVAILABLE").length,
-      reserved: items.filter((i) => i.inventory_status === "RESERVED").length,
+      reserved: reservedItems.length,
+      booked: Math.max(0, reservedItems.length - pendingApproval),
+      pending_approval: pendingApproval,
       sold: items.filter((i) => i.inventory_status === "SOLD").length,
       cancelled: items.filter((i) => i.inventory_status === "CANCELLED").length,
-      reservation_ttl_minutes: state.reservationTtlMinutes ?? 15,
+      reservation_ttl_minutes: state.reservationTtlMinutes ?? 2880,
     },
     items,
     recent_logs: state.ticketLifecycleLogs.slice(0, 50),
   };
+}
+
+export function scanMockTicketInventory(
+  actor: AdminSessionUser,
+  rawInput: string,
+  includeFinance: boolean
+): InventoryScanResult {
+  const state = loadState();
+  const now = new Date().toISOString();
+  const swept = sweepExpiredMockReservations(state, now);
+  if (swept.releasedCount > 0) saveState(state);
+
+  const trimmed = rawInput.trim();
+  if (!trimmed) {
+    return {
+      found: false,
+      scan_state: "INVALID",
+      can_sell: false,
+      message_bn: "QR টোকেন অথবা Ticket ID লিখুন / স্ক্যান করুন।",
+    };
+  }
+
+  let slot: TicketInventoryRecord | undefined;
+  const extractedToken = extractQrTokenFromInput(trimmed);
+  if (extractedToken.startsWith("SSDP27.") || trimmed.includes("/ticket/")) {
+    const tokenHash = sharedHashQrToken(extractedToken);
+    slot = state.ticketInventory.find((t) => t.qr_token_hash === tokenHash);
+    if (!slot) {
+      const qr = state.qrTokens.find((q) => q.token_hash === tokenHash);
+      if (qr) {
+        if (qr.status === "REVOKED") {
+          appendAudit(
+            state,
+            { type: actor.role, id: actor.id, name: actor.name_bn },
+            "REVOKED_QR_SCAN_ATTEMPT",
+            "qr_tokens",
+            qr.id,
+            { input: extractedToken.slice(0, 14) }
+          );
+          saveState(state);
+          return {
+            found: true,
+            scan_state: "REVOKED",
+            can_sell: false,
+            message_bn: "সতর্কতা: এই QR স্টিকারটি বাতিল (REVOKED) করা হয়েছে!",
+          };
+        }
+        slot = state.ticketInventory.find(
+          (t) => t.participant_id === qr.participant_id
+        );
+      }
+    }
+  } else {
+    const cleanCode = normalizeTicketId(trimmed);
+    const numOnly = Number.parseInt(normalizeDigits(trimmed), 10);
+    slot =
+      state.ticketInventory.find((t) => t.ticket_code === cleanCode) ||
+      (!Number.isNaN(numOnly)
+        ? state.ticketInventory.find((t) => t.ticket_seq === numOnly)
+        : undefined);
+  }
+
+  if (!slot) {
+    return {
+      found: false,
+      scan_state: "INVALID",
+      can_sell: false,
+      message_bn: "অবৈধ QR বা Ticket ID! কেন্দ্রীয় ৫০০ ইনভেন্টরিতে পাওয়া যায়নি।",
+    };
+  }
+
+  const p = slot.participant_id
+    ? state.participants.find((pt) => pt.id === slot!.participant_id)
+    : null;
+  const reg = slot.registration_id
+    ? state.registrations.find((r) => r.id === slot!.registration_id)
+    : null;
+  const fam = reg ? state.families.find((f) => f.id === reg.family_id) : null;
+  const bStatus = reg ? deriveBookingStatus(state, reg) : null;
+
+  let scanState: AdminScanState = "AVAILABLE";
+  let msg = `${slot.ticket_code} বিক্রয়ের জন্য খালি আছে — পেপার বুক নিবন্ধন শুরু করুন।`;
+
+  if (slot.inventory_status === "SOLD") {
+    scanState = "SOLD";
+    msg = `${slot.ticket_code} ইতিমধ্যেই বিক্রিত (SOLD)! নতুন করে বিক্রি করা যাবে না।`;
+  } else if (slot.inventory_status === "CANCELLED") {
+    scanState = "CANCELLED";
+    msg = `${slot.ticket_code} বর্তমানে বাতিল (CANCELLED) অবস্থায় রয়েছে।`;
+  } else if (slot.inventory_status === "RESERVED") {
+    if (
+      bStatus === "PENDING_VERIFICATION" ||
+      reg?.payment_status === "PENDING_VERIFICATION" ||
+      reg?.payment_status === "PARTIAL"
+    ) {
+      scanState = "PAYMENT_PENDING";
+      msg = `${slot.ticket_code}-এর পেমেন্ট অনুমোদনের অপেক্ষায় — ডুপ্লিকেট বিক্রি নিষিদ্ধ!`;
+    } else {
+      scanState = "BOOKED";
+      msg = `${slot.ticket_code} ইতিমধ্যে সংরক্ষিত (BOOKED) — বর্তমানে বিক্রি করা যাবে না।`;
+    }
+  }
+
+  appendAudit(
+    state,
+    { type: actor.role, id: actor.id, name: actor.name_bn },
+    "QR_SCAN_CHECKED",
+    "ticket_inventory",
+    slot.id,
+    { ticket_code: slot.ticket_code, scan_state: scanState }
+  );
+  saveState(state);
+
+  return {
+    found: true,
+    scan_state: scanState,
+    can_sell: scanState === "AVAILABLE",
+    message_bn: msg,
+    ticket_code: slot.ticket_code,
+    ticket_seq: slot.ticket_seq,
+    inventory_status: slot.inventory_status,
+    qr_key_version: slot.qr_key_version,
+    sales_channel: slot.sales_channel,
+    reserved_at: slot.reserved_at,
+    reserved_until: reg?.payment_deadline_at ?? slot.reserved_until,
+    sold_at: slot.sold_at,
+    registration_id: reg?.id ?? null,
+    tracking_code: fam?.tracking_code ?? null,
+    booking_status: bStatus,
+    payment_status: includeFinance && reg ? reg.payment_status : null,
+    total_amount: includeFinance && reg ? reg.total_amount : null,
+    paid_amount: includeFinance && reg ? reg.paid_amount : null,
+    due_amount: includeFinance && reg ? reg.due_amount : null,
+    participant_name: p?.name ?? null,
+    participant_phone: includeFinance && p ? p.phone : null,
+  };
+}
+
+export function getMockTicketSlotDetail(
+  rawTicketCode: string,
+  includeFinance: boolean
+): TicketSlotDetail | null {
+  const state = loadState();
+  const cleanCode = normalizeTicketId(rawTicketCode);
+  const seq = Number.parseInt(normalizeDigits(rawTicketCode), 10);
+  const slot =
+    state.ticketInventory.find((t) => t.ticket_code === cleanCode) ||
+    (!Number.isNaN(seq)
+      ? state.ticketInventory.find((t) => t.ticket_seq === seq)
+      : undefined);
+  if (!slot) return null;
+
+  const p = slot.participant_id
+    ? state.participants.find((pt) => pt.id === slot.participant_id)
+    : null;
+  const reg = slot.registration_id
+    ? state.registrations.find((r) => r.id === slot.registration_id)
+    : null;
+  const fam = reg ? state.families.find((f) => f.id === reg.family_id) : null;
+  const payments =
+    includeFinance && reg
+      ? state.payments
+          .filter((pm) => pm.registration_id === reg.id)
+          .map((pm) => ({
+            id: pm.id,
+            method: pm.method,
+            amount: pm.amount,
+            status: pm.status,
+            trx_id: pm.trx_id || null,
+            submitted_by_name: pm.submitted_by_name ?? null,
+            verified_by_name: pm.verified_by_name ?? null,
+            created_at: pm.created_at,
+          }))
+      : [];
+
+  return {
+    slot: {
+      ...slot,
+      booking_status: reg ? deriveBookingStatus(state, reg) : null,
+      payment_deadline_at: reg?.payment_deadline_at ?? slot.reserved_until ?? null,
+      tracking_code: fam?.tracking_code ?? null,
+      participant_name: p?.name ?? null,
+      participant_phone: includeFinance && p ? p.phone : null,
+      participant_age_label: p?.age_category_label_bn ?? null,
+      food_preference: p?.food_preference ?? null,
+      building_name_bn: fam ? resolveFamilyBuildingDisplay(state, fam) : null,
+      created_by_name: reg?.created_by_name ?? null,
+      payment_status: includeFinance && reg ? reg.payment_status : null,
+      total_amount: includeFinance && reg ? reg.total_amount : null,
+      paid_amount: includeFinance && reg ? reg.paid_amount : null,
+      due_amount: includeFinance && reg ? reg.due_amount : null,
+    },
+    payments,
+    lifecycle_logs: state.ticketLifecycleLogs.filter(
+      (l) => l.ticket_code === slot.ticket_code
+    ),
+  };
+}
+
+export function listMockAdminNotifications(
+  user: AdminSessionUser,
+  limit = 40
+): { notifications: AdminNotificationRecord[]; unread_count: number } {
+  const state = loadState();
+  const mine = (state.notifications || []).filter(
+    (n) => n.recipient_user_id === user.id
+  );
+  return {
+    notifications: mine.slice(0, limit),
+    unread_count: mine.filter((n) => !n.read_at).length,
+  };
+}
+
+export function markMockAdminNotificationsRead(
+  user: AdminSessionUser,
+  ids: string[] | "ALL"
+): { updated_count: number; unread_count: number } {
+  const state = loadState();
+  const now = new Date().toISOString();
+  let updated = 0;
+  for (const n of state.notifications || []) {
+    if (n.recipient_user_id !== user.id || n.read_at) continue;
+    if (ids === "ALL" || ids.includes(n.id)) {
+      n.read_at = now;
+      updated++;
+    }
+  }
+  if (updated > 0) saveState(state);
+  const unread = (state.notifications || []).filter(
+    (n) => n.recipient_user_id === user.id && !n.read_at
+  ).length;
+  return { updated_count: updated, unread_count: unread };
 }
 
 export function sweepExpiredMockReservationsPublic(actor: AdminSessionUser): {

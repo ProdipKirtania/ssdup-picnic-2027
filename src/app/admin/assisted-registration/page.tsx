@@ -2,7 +2,7 @@ import { redirect } from "next/navigation";
 import { AdminAccessDenied, AdminShell } from "@/components/admin/AdminShell";
 import { AssistedRegistrationForm } from "@/components/admin/AssistedRegistrationForm";
 import { getOrganizerLogoSrc } from "@/lib/assets";
-import { hasPermission } from "@/lib/auth/rbac";
+import { hasAnyPermission, hasPermission } from "@/lib/auth/rbac";
 import { getAdminSession } from "@/lib/auth/session";
 import { getActiveBuildings } from "@/lib/services/building-service";
 import { getPublicEventSummary } from "@/lib/services/picnic-service";
@@ -12,7 +12,7 @@ export const dynamic = "force-dynamic";
 export default async function AssistedRegistrationPage({
   searchParams,
 }: {
-  searchParams: Promise<{ channel?: string }>;
+  searchParams: Promise<{ channel?: string; ticket?: string }>;
 }) {
   const user = await getAdminSession();
   if (!user) {
@@ -37,28 +37,32 @@ export default async function AssistedRegistrationPage({
     getActiveBuildings(),
   ]);
   const initialChannel =
-    params.channel === "OFFLINE_BOOK" || params.channel === "WALK_IN"
-      ? params.channel
-      : "BOOTH_DIGITAL";
+    params.channel === "PAPERBOOK" ||
+    params.channel === "OFFLINE_BOOK" ||
+    params.channel === "OFFLINE_PREPRINTED" ||
+    Boolean(params.ticket)
+      ? "PAPERBOOK"
+      : "COMMITTEE_BOOTH";
 
   return (
     <AdminShell logoSrc={logoSrc} user={user} activeTab="assisted">
       <div className="space-y-4">
         <div>
           <h1 className="text-xl font-bold text-[#1E3A8A] sm:text-2xl">
-            কমিটি বুথ ও ওয়াক-ইন নিবন্ধন
+            কমিটি বুথ ও পেপারবুক নিবন্ধন
           </h1>
           <p className="text-xs text-slate-600 sm:text-sm">
-            ডিজিটাল বুথ (০০১–৪০০), ওয়াক-ইন (৪০১–৫০০) অথবা পেপার বুক (৫০১–১০০০) এন্ট্রি
+            সেন্ট্রাল ৫০০-টিকিট ইনভেন্টরি (SSDUP-0001–0500) থেকে বুথ অথবা QR স্টিকার-যুক্ত পেপারবুক নিবন্ধন
           </p>
         </div>
 
         <AssistedRegistrationForm
           feeTiers={summary.fee_structures}
           buildings={buildings}
-          canPaperBook={hasPermission(user, "PAPER_BOOK")}
+          canPaperBook={hasAnyPermission(user, ["PAPER_BOOK", "PAPERBOOK_SCAN_SELL"])}
           canEnterPayment={hasPermission(user, "PAYMENT_ENTRY")}
           initialChannel={initialChannel}
+          initialTicketCode={params.ticket || ""}
         />
       </div>
     </AdminShell>

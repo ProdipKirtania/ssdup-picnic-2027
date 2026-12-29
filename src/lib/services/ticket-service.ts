@@ -8,6 +8,7 @@ import {
   generateMockBlankPaperBookTickets,
   getMockPublicDigitalTicketByToken,
   getMockTicketInventoryOverview,
+  getMockTicketSlotDetail,
   listMockPrintableTickets,
   listMockPrintHistory,
   listMockQrStickers,
@@ -16,6 +17,7 @@ import {
   recordMockTicketReprint,
   regenerateMockParticipantQrToken,
   revokeMockParticipantTicket,
+  scanMockTicketInventory,
   sweepExpiredMockReservationsPublic,
   updateMockReservationTtl,
   verifyMockQrToken,
@@ -25,6 +27,7 @@ import { getActiveEventIdFromSupabase } from "@/lib/services/supabase-helpers";
 import { getSupabaseServerClient } from "@/lib/supabase/server";
 import { extractQrTokenFromInput } from "@/lib/ticket-url";
 import type { AdminSessionUser } from "@/types/admin";
+import type { InventoryScanResult, TicketSlotDetail } from "@/types/inventory";
 import type {
   PrintBatchRecord,
   PrintableTicketData,
@@ -303,8 +306,16 @@ export async function getTicketInventoryOverview(includeFinance = false) {
       .select("reservation_ttl_minutes")
       .eq("event_id", eventId)
       .single(),
-    supabase.from("participants").select("id, name, registration_id").eq("event_id", eventId),
-    supabase.from("registrations").select("id, family_id, payment_status").eq("event_id", eventId),
+    supabase
+      .from("participants")
+      .select("id, name, phone, registration_id")
+      .eq("event_id", eventId),
+    supabase
+      .from("registrations")
+      .select(
+        "id, family_id, payment_status, booking_status, payment_deadline_at, created_by_name"
+      )
+      .eq("event_id", eventId),
     supabase.from("families").select("id, tracking_code").eq("event_id", eventId),
     supabase
       .from("ticket_lifecycle_logs")
@@ -327,22 +338,201 @@ export async function getTicketInventoryOverview(includeFinance = false) {
     return {
       ...inv,
       participant_name: p?.name ?? null,
+      participant_phone: includeFinance && p ? p.phone : null,
       tracking_code: fam?.tracking_code ?? null,
+      booking_status: reg?.booking_status ?? null,
+      payment_deadline_at: reg?.payment_deadline_at ?? inv.reserved_until ?? null,
       payment_status: includeFinance && reg ? reg.payment_status : null,
+      created_by_name: reg?.created_by_name ?? null,
     };
   });
+
+  const reservedItems = items.filter((i) => i.inventory_status === "RESERVED");
+  const pendingApproval = reservedItems.filter(
+    (i) =>
+      i.booking_status === "PENDING_VERIFICATION" ||
+      i.payment_status === "PENDING_VERIFICATION" ||
+      i.payment_status === "PARTIAL"
+  ).length;
 
   return {
     summary: {
       total: items.length,
       available: items.filter((i) => i.inventory_status === "AVAILABLE").length,
-      reserved: items.filter((i) => i.inventory_status === "RESERVED").length,
+      reserved: reservedItems.length,
+      booked: Math.max(0, reservedItems.length - pendingApproval),
+      pending_approval: pendingApproval,
       sold: items.filter((i) => i.inventory_status === "SOLD").length,
       cancelled: items.filter((i) => i.inventory_status === "CANCELLED").length,
-      reservation_ttl_minutes: settingsRes.data?.reservation_ttl_minutes ?? 15,
+      reservation_ttl_minutes: settingsRes.data?.reservation_ttl_minutes ?? 2880,
     },
     items,
     recent_logs: logsRes.data || [],
+  };
+}
+
+export async function scanAdminTicketQrOrCode(
+  actor: AdminSessionUser,
+  rawInput: string,
+  includeFinance = false
+): Promise<InventoryScanResult> {
+  const supabase = getSupabaseServerClient();
+  if (!supabase) {
+    return scanMockTicketInventory(actor, rawInput, includeFinance);
+  }
+
+  const trimmed = rawInput.trim();
+  if (!trimmed) {
+    return {
+      found: false,
+      scan_state: "INVALID",
+      can_sell: false,
+      message_bn: "QR টোকেন অথবা Ticket ID লিখুন / স্ক্যান করুন।",
+    };
+  }
+
+  const eventId = await getActiveEventIdFromSupabase(supabase);
+  await syncUnassignedSlotQrTokens(supabase, eventId);
+
+  const extractedToken = extractQrTokenFromInput(trimmed);
+  const isToken = extractedToken.startsWith("SSDP27.") || trimmed.includes("/ticket/");
+  const tokenHash = isToken ? hashToken(extractedToken) : null;
+  const ticketCode = !isToken ? normalizeTicketId(trimmed) : null;
+
+  const { data, error } = await supabase.rpc("admin_scan_ticket_inventory", {
+    p_event_id: eventId,
+    p_token_hash: tokenHash,
+    p_ticket_code: ticketCode,
+  });
+
+  if (error || !data || !data.found) {
+    return {
+      found: false,
+      scan_state: "INVALID",
+      can_sell: false,
+      message_bn: "অবৈধ QR বা Ticket ID! কেন্দ্রীয় ৫০০ ইনভেন্টরিতে পাওয়া যায়নি।",
+    };
+  }
+
+  if (data.scan_state === "REVOKED") {
+    await supabase.from("audit_logs").insert({
+      event_id: eventId,
+      actor_type: actor.role,
+      actor_id: actor.id.startsWith("env-") ? null : actor.id,
+      action: "REVOKED_QR_SCAN_ATTEMPT",
+      entity_type: "qr_tokens",
+      details: { actor_name: actor.name_bn },
+    });
+    return {
+      found: true,
+      scan_state: "REVOKED",
+      can_sell: false,
+      message_bn: "সতর্কতা: এই QR স্টিকারটি বাতিল (REVOKED) করা হয়েছে!",
+    };
+  }
+
+  const code = String(data.ticket_code || "");
+  let msg = `${code} বিক্রয়ের জন্য খালি আছে — পেপার বুক নিবন্ধন শুরু করুন।`;
+  if (data.scan_state === "SOLD") {
+    msg = `${code} ইতিমধ্যেই বিক্রিত (SOLD)! নতুন করে বিক্রি করা যাবে না।`;
+  } else if (data.scan_state === "CANCELLED") {
+    msg = `${code} বর্তমানে বাতিল (CANCELLED) অবস্থায় রয়েছে।`;
+  } else if (data.scan_state === "PAYMENT_PENDING") {
+    msg = `${code}-এর পেমেন্ট অনুমোদনের অপেক্ষায় — ডুপ্লিকেট বিক্রি নিষিদ্ধ!`;
+  } else if (data.scan_state === "BOOKED") {
+    msg = `${code} ইতিমধ্যে সংরক্ষিত (BOOKED) — বর্তমানে বিক্রি করা যাবে না।`;
+  }
+
+  return {
+    found: true,
+    scan_state: data.scan_state,
+    can_sell: data.scan_state === "AVAILABLE",
+    message_bn: msg,
+    ticket_code: code,
+    ticket_seq: Number(data.ticket_seq),
+    inventory_status: data.inventory_status,
+    qr_key_version: Number(data.qr_key_version ?? 1),
+    sales_channel: data.sales_channel ?? null,
+    reserved_at: data.reserved_at ?? null,
+    reserved_until: data.reserved_until ?? null,
+    sold_at: data.sold_at ?? null,
+    registration_id: data.registration_id ?? null,
+    tracking_code: data.tracking_code ?? null,
+    booking_status: data.booking_status ?? null,
+    payment_status: includeFinance ? data.payment_status ?? null : null,
+    total_amount: includeFinance ? data.total_amount ?? null : null,
+    paid_amount: includeFinance ? data.paid_amount ?? null : null,
+    due_amount: includeFinance ? data.due_amount ?? null : null,
+    participant_name: data.participant_name ?? null,
+    participant_phone: includeFinance ? data.participant_phone ?? null : null,
+  };
+}
+
+export async function getTicketSlotDetail(
+  rawTicketCode: string,
+  includeFinance = false
+): Promise<TicketSlotDetail | null> {
+  const supabase = getSupabaseServerClient();
+  if (!supabase) {
+    return getMockTicketSlotDetail(rawTicketCode, includeFinance);
+  }
+
+  const cleanCode = normalizeTicketId(rawTicketCode);
+  const eventId = await getActiveEventIdFromSupabase(supabase);
+  const { data: slot } = await supabase
+    .from("ticket_inventory")
+    .select("*")
+    .eq("event_id", eventId)
+    .eq("ticket_code", cleanCode)
+    .maybeSingle();
+
+  if (!slot) return null;
+
+  const [partRes, regRes, logsRes] = await Promise.all([
+    slot.participant_id
+      ? supabase.from("participants").select("*").eq("id", slot.participant_id).maybeSingle()
+      : Promise.resolve({ data: null }),
+    slot.registration_id
+      ? supabase.from("registrations").select("*").eq("id", slot.registration_id).maybeSingle()
+      : Promise.resolve({ data: null }),
+    supabase
+      .from("ticket_lifecycle_logs")
+      .select("*")
+      .eq("ticket_id", slot.id)
+      .order("created_at", { ascending: false })
+      .limit(30),
+  ]);
+
+  const part = partRes.data;
+  const reg = regRes.data;
+  const [famRes, payRes] = await Promise.all([
+    reg
+      ? supabase.from("families").select("tracking_code, custom_building_name").eq("id", reg.family_id).maybeSingle()
+      : Promise.resolve({ data: null }),
+    includeFinance && reg
+      ? supabase.from("payments").select("id, method, amount, status, trx_id, submitted_by_name, verified_by_name, created_at").eq("registration_id", reg.id).order("created_at", { ascending: false })
+      : Promise.resolve({ data: [] }),
+  ]);
+
+  return {
+    slot: {
+      ...slot,
+      booking_status: reg?.booking_status ?? null,
+      payment_deadline_at: reg?.payment_deadline_at ?? slot.reserved_until ?? null,
+      tracking_code: famRes.data?.tracking_code ?? null,
+      participant_name: part?.name ?? null,
+      participant_phone: includeFinance && part ? part.phone : null,
+      participant_age_label: part?.age_category_label_bn ?? null,
+      food_preference: part?.food_preference ?? null,
+      building_name_bn: famRes.data?.custom_building_name || null,
+      created_by_name: reg?.created_by_name ?? null,
+      payment_status: includeFinance && reg ? reg.payment_status : null,
+      total_amount: includeFinance && reg ? reg.total_amount : null,
+      paid_amount: includeFinance && reg ? reg.paid_amount : null,
+      due_amount: includeFinance && reg ? reg.due_amount : null,
+    },
+    payments: (payRes.data || []) as TicketSlotDetail["payments"],
+    lifecycle_logs: (logsRes.data || []) as TicketSlotDetail["lifecycle_logs"],
   };
 }
 
