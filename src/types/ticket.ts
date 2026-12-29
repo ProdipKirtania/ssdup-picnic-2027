@@ -109,8 +109,42 @@ export interface PublicDigitalTicketData {
   ticket_inventory_status?: "AVAILABLE" | "RESERVED" | "SOLD" | "CANCELLED";
   reserved_until?: string | null;
   ticket_status?: "ACTIVE" | "REVOKED";
+  already_checked_in?: boolean;
+  checked_in_at?: string | null;
   qr_token?: string | null;
   photo_url?: string | null;
   photo_status?: ParticipantPhotoStatus;
   photo_rejection_reason?: string;
+}
+
+export type PublicTicketDisplayState =
+  | "ASSIGNED"
+  | "CHECKED_IN"
+  | "PAYMENT_PENDING"
+  | "ASSIGNMENT_PENDING"
+  | "CANCELLED"
+  | "INVALID";
+
+export interface PublicTicketSearchResult {
+  found: boolean;
+  display_state: PublicTicketDisplayState;
+  status_label_bn: string;
+  message_bn: string;
+  ticket_id: string;
+  ticket_serial: number;
+  participant_name: string;
+  age_category_label_bn: string;
+  food_preference: FoodPreference;
+  tshirt_size: TShirtSize;
+  registration_status: RegistrationStatus;
+  payment_status: PaymentStatus;
+  ticket_inventory_status?: "AVAILABLE" | "RESERVED" | "SOLD" | "CANCELLED";
+  ticket_status: "ACTIVE" | "REVOKED";
+  already_checked_in: boolean;
+  checked_in_at: string | null;
+  due_amount: number;
+  fee_snapshot: number;
+  qr_token: string | null;
+  photo_url?: string | null;
+  photo_status?: ParticipantPhotoStatus;
 }

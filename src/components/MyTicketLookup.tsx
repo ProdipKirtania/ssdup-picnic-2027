@@ -1,19 +1,39 @@
 "use client";
 
-import { useState } from "react";
-import { Loader2, Search } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import Link from "next/link";
+import jsQR from "jsqr";
+import {
+  Camera,
+  Check,
+  CheckCircle2,
+  Copy,
+  Download,
+  ExternalLink,
+  ImageUp,
+  Loader2,
+  Printer,
+  QrCode,
+  Search,
+  ShieldAlert,
+  Ticket,
+  X,
+} from "lucide-react";
 import { DigitalTicketCard } from "@/components/DigitalTicketCard";
+import { PersonalizedGreetingCard } from "@/components/PersonalizedGreetingCard";
 import {
   formatBdt,
-  getPaymentStatusLabelBn,
-  getRegistrationStatusLabelBn,
   isValidBdPhone,
+  isValidSsdupTicketId,
   normalizeBdPhone,
+  normalizeTicketId,
 } from "@/lib/bengali";
-import type { LookupRegistrationResult } from "@/types/picnic";
+import { downloadDigitalTicketPdf } from "@/lib/ticket-pdf";
+import { buildTicketPublicPath, getPaymentBadgeMeta } from "@/lib/ticket-url";
+import type { PublicTicketSearchResult } from "@/types/ticket";
 
 interface MyTicketLookupProps {
-  initialTracking?: string;
+  initialTicketId?: string;
   logoSrc: string;
   eventTitle: string;
   organizerName: string;
@@ -22,8 +42,41 @@ interface MyTicketLookupProps {
   helplinePhone: string;
 }
 
+const GENERIC_ERROR_BN =
+  "দুঃখিত! প্রদত্ত তথ্য দিয়ে কোনো টিকিট খুঁজে পাওয়া যায়নি। Ticket ID এবং নিবন্ধিত মোবাইল নম্বর পুনরায় যাচাই করুন।";
+
+const STATUS_BADGE_META: Record<
+  PublicTicketSearchResult["display_state"],
+  { label: string; cls: string }
+> = {
+  ASSIGNED: {
+    label: "নিশ্চিতকৃত (Assigned / Confirmed)",
+    cls: "border-emerald-300 bg-emerald-100 text-emerald-900",
+  },
+  CHECKED_IN: {
+    label: "চেক-ইন সম্পন্ন (Already Checked-in)",
+    cls: "border-teal-300 bg-teal-100 text-teal-900",
+  },
+  PAYMENT_PENDING: {
+    label: "পেমেন্ট অপেক্ষমাণ (Payment Pending)",
+    cls: "border-amber-300 bg-amber-100 text-amber-950",
+  },
+  ASSIGNMENT_PENDING: {
+    label: "টিকিট বরাদ্দ অপেক্ষমাণ (Ticket Assignment Pending)",
+    cls: "border-amber-300 bg-amber-100 text-amber-950",
+  },
+  CANCELLED: {
+    label: "বাতিলকৃত (Cancelled)",
+    cls: "border-red-300 bg-red-100 text-red-900",
+  },
+  INVALID: {
+    label: "অবৈধ টিকিট (Invalid Ticket)",
+    cls: "border-red-300 bg-red-100 text-red-900",
+  },
+};
+
 export function MyTicketLookup({
-  initialTracking = "",
+  initialTicketId = "",
   logoSrc,
   eventTitle,
   organizerName,
@@ -31,179 +84,617 @@ export function MyTicketLookup({
   venue,
   helplinePhone,
 }: MyTicketLookupProps) {
-  const [trackingCode, setTrackingCode] = useState(initialTracking);
-  const [phone, setPhone] = useState("");
+  const [ticketId, setTicketId] = useState(initialTicketId);
+  const [mobile, setMobile] = useState("");
   const [loading, setLoading] = useState(false);
+  const [downloadingPdf, setDownloadingPdf] = useState(false);
+  const [copiedId, setCopiedId] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [results, setResults] = useState<LookupRegistrationResult[]>([]);
+  const [errorKind, setErrorKind] = useState<"SEARCH" | "QR" | null>(null);
+  const [result, setResult] = useState<PublicTicketSearchResult | null>(null);
 
-  async function handleSearch(e: React.FormEvent) {
+  // Camera QR Scanner state
+  const [cameraOpen, setCameraOpen] = useState(false);
+  const [cameraStatus, setCameraStatus] = useState<string | null>(null);
+  const [manualQrInput, setManualQrInput] = useState("");
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+  const scanTimerRef = useRef<number | null>(null);
+
+  function stopCamera() {
+    if (scanTimerRef.current !== null) {
+      window.clearInterval(scanTimerRef.current);
+      scanTimerRef.current = null;
+    }
+    if (streamRef.current) {
+      for (const tr of streamRef.current.getTracks()) {
+        tr.stop();
+      }
+      streamRef.current = null;
+    }
+    setCameraOpen(false);
+  }
+
+  useEffect(() => {
+    return () => {
+      if (scanTimerRef.current !== null) {
+        window.clearInterval(scanTimerRef.current);
+      }
+      if (streamRef.current) {
+        for (const tr of streamRef.current.getTracks()) {
+          tr.stop();
+        }
+      }
+    };
+  }, []);
+
+  async function handleSearchByTicketAndMobile(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
-    setResults([]);
+    setErrorKind(null);
+    setResult(null);
 
-    const trimmedTracking = trackingCode.trim();
-    const trimmedPhone = phone.trim();
+    const normId = normalizeTicketId(ticketId);
+    const normPhone = normalizeBdPhone(mobile);
 
-    if (!trimmedTracking && !trimmedPhone) {
-      setError("ট্র্যাকিং কোড অথবা মোবাইল নম্বর দিন।");
+    if (!ticketId.trim() || !mobile.trim()) {
+      setError("Ticket ID এবং নিবন্ধিত মোবাইল নম্বর — উভয় ঘর পূরণ করা বাধ্যতামূলক।");
       return;
     }
-    if (trimmedTracking && trimmedTracking.length < 4) {
-      setError("সঠিক ট্র্যাকিং কোড লিখুন (যেমন: ANV27-XXXXXX)।");
+    if (!isValidSsdupTicketId(normId)) {
+      setError("সঠিক Ticket ID লিখুন (উদাহরণ: SSDUP-0001)।");
       return;
     }
-    if (trimmedPhone && !isValidBdPhone(trimmedPhone)) {
-      setError("সঠিক ১১ সংখ্যার মোবাইল নম্বর দিন (যেমন: 017XXXXXXXX)।");
+    if (!isValidBdPhone(normPhone)) {
+      setError("সঠিক ১১ সংখ্যার নিবন্ধিত মোবাইল নম্বর লিখুন।");
       return;
     }
 
     setLoading(true);
     try {
-      const params = new URLSearchParams();
-      if (trimmedTracking) params.set("tracking_code", trimmedTracking);
-      if (trimmedPhone) params.set("phone", normalizeBdPhone(trimmedPhone));
-
-      const res = await fetch(`/api/v1/registrations/lookup?${params.toString()}`);
+      const res = await fetch("/api/v1/tickets/search", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ticket_id: normId, mobile: normPhone }),
+      });
       const data = await res.json();
-      if (!res.ok) {
-        setError(data?.message_bn || "তথ্য পাওয়া যায়নি।");
+      if (!res.ok || !data?.ticket) {
+        setErrorKind("SEARCH");
+        setError(data?.message_bn || GENERIC_ERROR_BN);
         return;
       }
-
-      const families = Array.isArray(data?.families)
-        ? (data.families as LookupRegistrationResult[])
-        : [data as LookupRegistrationResult];
-      setResults(families);
+      setResult(data.ticket as PublicTicketSearchResult);
     } catch {
-      setError("তথ্য খুঁজতে সমস্যা হয়েছে। আবার চেষ্টা করুন।");
+      setErrorKind("SEARCH");
+      setError("টিকিট খুঁজতে নেটওয়ার্ক সমস্যা হয়েছে। অনুগ্রহ করে আবার চেষ্টা করুন।");
     } finally {
       setLoading(false);
     }
   }
 
+  async function validateScannedQrToken(rawToken: string) {
+    const clean = rawToken.trim();
+    if (!clean) return;
+    setLoading(true);
+    setError(null);
+    setErrorKind(null);
+    setResult(null);
+    try {
+      const res = await fetch("/api/v1/tickets/verify-public", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ token: clean }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data?.ticket) {
+        setErrorKind("QR");
+        setError(
+          data?.message_bn ||
+            "দুঃখিত! QR Code টি সঠিক নয় অথবা টিকিটটি খুঁজে পাওয়া যায়নি।"
+        );
+        return;
+      }
+      setResult(data.ticket as PublicTicketSearchResult);
+    } catch {
+      setErrorKind("QR");
+      setError("QR Code যাচাই করতে সমস্যা হয়েছে। আবার চেষ্টা করুন।");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleStartCameraScan() {
+    setError(null);
+    setErrorKind(null);
+    setCameraStatus(null);
+
+    if (
+      typeof navigator === "undefined" ||
+      !navigator.mediaDevices?.getUserMedia
+    ) {
+      setCameraStatus(
+        "এই ব্রাউজারে সরাসরি ক্যামেরা স্ক্যান সমর্থিত নয়। নিচের থেকে টিকিটের ছবি আপলোড করে অথবা QR লিংক/টোকেন দিয়ে যাচাই করুন।"
+      );
+      return;
+    }
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: "environment" },
+      });
+      streamRef.current = stream;
+      setCameraOpen(true);
+
+      window.setTimeout(() => {
+        if (videoRef.current) {
+          videoRef.current.srcObject = stream;
+          videoRef.current.play().catch(() => null);
+        }
+      }, 60);
+
+      type BarcodeDetectorCtor = new (opts: { formats: string[] }) => {
+        detect: (source: HTMLVideoElement) => Promise<Array<{ rawValue: string }>>;
+      };
+      const BD = (
+        window as unknown as { BarcodeDetector?: BarcodeDetectorCtor }
+      ).BarcodeDetector;
+      const detector = BD ? new BD({ formats: ["qr_code"] }) : null;
+
+      scanTimerRef.current = window.setInterval(async () => {
+        const video = videoRef.current;
+        if (!video || video.readyState < 2) return;
+
+        // 1. Prefer native BarcodeDetector when available
+        if (detector) {
+          try {
+            const hits = await detector.detect(video);
+            if (hits[0]?.rawValue) {
+              stopCamera();
+              await validateScannedQrToken(hits[0].rawValue);
+              return;
+            }
+          } catch {
+            // Fall through to canvas jsQR
+          }
+        }
+
+        // 2. Pure JS canvas jsQR fallback (works on iOS Safari, Firefox, etc.)
+        const canvas = canvasRef.current;
+        if (!canvas || !video.videoWidth || !video.videoHeight) return;
+        canvas.width = video.videoWidth;
+        canvas.height = video.videoHeight;
+        const ctx = canvas.getContext("2d", { willReadFrequently: true });
+        if (!ctx) return;
+        ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+        const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+        const decoded = jsQR(imgData.data, imgData.width, imgData.height);
+        if (decoded?.data) {
+          stopCamera();
+          await validateScannedQrToken(decoded.data);
+        }
+      }, 450);
+    } catch {
+      stopCamera();
+      setCameraStatus(
+        "ক্যামেরা অনুমতি পাওয়া যায়নি বা ক্যামেরা চালু করা যায়নি। নিচের ছবি আপলোড করে অথবা Ticket ID ও মোবাইল নম্বর দিয়ে টিকিট খুঁজুন।"
+      );
+    }
+  }
+
+  async function handleQrImageUpload(file: File | undefined) {
+    if (!file) return;
+    setError(null);
+    setErrorKind(null);
+    setCameraStatus(null);
+    const imgUrl = URL.createObjectURL(file);
+    try {
+      const img = new Image();
+      await new Promise<void>((resolve, reject) => {
+        img.onload = () => resolve();
+        img.onerror = () => reject(new Error("Image load failed"));
+        img.src = imgUrl;
+      });
+      const canvas = document.createElement("canvas");
+      canvas.width = img.width;
+      canvas.height = img.height;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return;
+      ctx.drawImage(img, 0, 0);
+      const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+      const decoded = jsQR(imageData.data, imageData.width, imageData.height);
+      if (!decoded?.data) {
+        setErrorKind("QR");
+        setError("আপলোডকৃত ছবিতে কোনো স্পষ্ট QR Code পাওয়া যায়নি।");
+        return;
+      }
+      await validateScannedQrToken(decoded.data);
+    } finally {
+      URL.revokeObjectURL(imgUrl);
+    }
+  }
+
+  async function handleDownloadPdf(res: PublicTicketSearchResult) {
+    if (!res.qr_token) return;
+    setDownloadingPdf(true);
+    try {
+      await downloadDigitalTicketPdf({
+        logoSrc,
+        eventTitle,
+        organizerName,
+        eventDate,
+        venue,
+        helplinePhone,
+        trackingCode: res.ticket_id,
+        ticketSerial: res.ticket_serial,
+        ticketCode: res.ticket_id,
+        name: res.participant_name,
+        ageCategoryLabelBn: res.age_category_label_bn,
+        feeSnapshot: res.fee_snapshot,
+        foodPreference: res.food_preference,
+        tshirtSize: res.tshirt_size,
+        registrationStatus: res.registration_status,
+        paymentStatus: res.payment_status,
+        dueAmount: res.due_amount,
+        qrToken: res.qr_token,
+        photoUrl: res.photo_status === "APPROVED" ? res.photo_url ?? null : null,
+      });
+    } finally {
+      setDownloadingPdf(false);
+    }
+  }
+
+  async function handleCopyTicketId(id: string) {
+    try {
+      await navigator.clipboard.writeText(id);
+      setCopiedId(true);
+      window.setTimeout(() => setCopiedId(false), 2000);
+    } catch {
+      // ignore
+    }
+  }
+
   return (
-    <div className="space-y-5">
-      <form
-        onSubmit={handleSearch}
-        className="space-y-4 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-6 print:hidden"
-      >
-        <div>
-          <label
-            htmlFor="lookup-tracking"
-            className="mb-1.5 block text-sm font-bold text-slate-800"
-          >
-            ট্র্যাকিং কোড
-          </label>
-          <input
-            id="lookup-tracking"
-            type="text"
-            value={trackingCode}
-            onChange={(e) => setTrackingCode(e.target.value)}
-            placeholder="যেমন: ANV27-A1B2C3"
-            className="min-h-[46px] w-full rounded-xl border border-slate-300 bg-white px-3.5 font-mono text-base uppercase text-slate-900 focus:border-[#1E3A8A] focus:outline-none focus:ring-2 focus:ring-[#1E3A8A]/20"
-          />
-        </div>
-
-        <div>
-          <label
-            htmlFor="lookup-phone"
-            className="mb-1.5 block text-sm font-bold text-slate-800"
-          >
-            মোবাইল নম্বর
-          </label>
-          <input
-            id="lookup-phone"
-            type="tel"
-            inputMode="tel"
-            value={phone}
-            onChange={(e) => setPhone(e.target.value)}
-            placeholder="017XXXXXXXX"
-            className="min-h-[46px] w-full rounded-xl border border-slate-300 bg-white px-3.5 text-base text-slate-900 focus:border-[#1E3A8A] focus:outline-none focus:ring-2 focus:ring-[#1E3A8A]/20"
-          />
-          <p className="mt-1 text-xs text-slate-500">
-            ট্র্যাকিং কোড অথবা মোবাইল নম্বর — যেকোনো একটি বা উভয়টি দিয়ে খুঁজতে পারেন।
-          </p>
-        </div>
-
-        {error && (
-          <div
-            role="alert"
-            className="rounded-xl border border-red-200 bg-red-50 p-3 text-sm font-medium text-red-800"
-          >
-            {error}
-          </div>
-        )}
-
-        <button
-          type="submit"
-          disabled={loading}
-          className="inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-[#1E3A8A] px-5 text-base font-bold text-white hover:bg-[#172554] disabled:opacity-60"
+    <div className="space-y-6">
+      <div className="grid grid-cols-1 gap-5 md:grid-cols-12 print:hidden">
+        {/* Option A: Search by Ticket Information */}
+        <form
+          onSubmit={handleSearchByTicketAndMobile}
+          className="space-y-4 rounded-2xl border border-[#286B50]/20 bg-white p-5 shadow-sm md:col-span-7"
         >
-          {loading ? (
-            <>
-              <Loader2 className="h-5 w-5 animate-spin" />
-              <span>খোঁজা হচ্ছে...</span>
-            </>
+          <div>
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-[#DFF0E3] px-3 py-1 text-xs font-bold text-[#286B50]">
+              <Ticket className="h-3.5 w-3.5" />
+              <span>বিকল্প ১ — টিকিট তথ্য দিয়ে খুঁজুন</span>
+            </span>
+            <h2 className="mt-2 text-lg font-bold text-[#286B50]">
+              Ticket ID ও মোবাইল নম্বর দিয়ে যাচাই
+            </h2>
+          </div>
+
+          <div>
+            <label
+              htmlFor="search-ticket-id"
+              className="mb-1.5 block text-sm font-bold text-slate-800"
+            >
+              Ticket ID <span className="text-[#B91C1C]">*</span>
+            </label>
+            <input
+              id="search-ticket-id"
+              type="text"
+              required
+              value={ticketId}
+              onChange={(e) => setTicketId(e.target.value)}
+              placeholder="Enter Ticket ID (e.g. SSDUP-0001)"
+              className="min-h-[46px] w-full rounded-xl border border-slate-300 bg-white px-3.5 font-mono text-base uppercase text-slate-900 focus:border-[#286B50] focus:outline-none focus:ring-2 focus:ring-[#286B50]/20"
+            />
+          </div>
+
+          <div>
+            <label
+              htmlFor="search-mobile"
+              className="mb-1.5 block text-sm font-bold text-slate-800"
+            >
+              Registered Mobile Number <span className="text-[#B91C1C]">*</span>
+            </label>
+            <input
+              id="search-mobile"
+              type="tel"
+              inputMode="tel"
+              required
+              value={mobile}
+              onChange={(e) => setMobile(e.target.value)}
+              placeholder="Enter Registered Mobile Number"
+              className="min-h-[46px] w-full rounded-xl border border-slate-300 bg-white px-3.5 text-base text-slate-900 focus:border-[#286B50] focus:outline-none focus:ring-2 focus:ring-[#286B50]/20"
+            />
+            <p className="mt-1 text-xs text-slate-500">
+              নিরাপত্তার স্বার্থে আপনার Ticket ID এবং নিবন্ধিত মোবাইল নম্বর — উভয়টি দেওয়া বাধ্যতামূলক।
+            </p>
+          </div>
+
+          <button
+            type="submit"
+            disabled={loading}
+            className="inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-[#286B50] px-5 text-base font-bold text-white shadow-sm hover:bg-[#1E533E] disabled:opacity-60"
+          >
+            {loading ? (
+              <>
+                <Loader2 className="h-5 w-5 animate-spin" />
+                <span>যাচাই করা হচ্ছে...</span>
+              </>
+            ) : (
+              <>
+                <Search className="h-5 w-5 text-[#F5C65D]" />
+                <span>Search Ticket</span>
+              </>
+            )}
+          </button>
+        </form>
+
+        {/* Option B: Search by QR Code Scan */}
+        <div className="flex flex-col justify-between space-y-4 rounded-2xl border border-[#286B50]/20 bg-gradient-to-b from-[#DFF0E3]/55 to-white p-5 shadow-sm md:col-span-5">
+          <div>
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-white px-3 py-1 text-xs font-bold text-[#286B50] ring-1 ring-[#286B50]/20">
+              <QrCode className="h-3.5 w-3.5" />
+              <span>বিকল্প ২ — সরাসরি QR স্ক্যান</span>
+            </span>
+            <h2 className="mt-2 text-lg font-bold text-[#286B50]">
+              QR Code দিয়ে সরাসরি টিকিট দেখুন
+            </h2>
+            <p className="mt-1 text-xs leading-relaxed text-slate-600">
+              টিকিটে প্রিন্ট করা ইউনিক QR কোডটি স্ক্যান করলে কোনো মোবাইল নম্বর ছাড়াই সরাসরি আপনার টিকিট চলে আসবে।
+            </p>
+          </div>
+
+          {!cameraOpen ? (
+            <button
+              type="button"
+              disabled={loading}
+              onClick={handleStartCameraScan}
+              className="inline-flex min-h-[52px] w-full items-center justify-center gap-2 rounded-xl bg-[#1E3A8A] px-4 text-sm font-bold text-white shadow-sm hover:bg-[#172554] disabled:opacity-60"
+            >
+              <Camera className="h-5 w-5 text-[#F5C65D]" />
+              <span>Scan Ticket QR Code</span>
+            </button>
           ) : (
-            <>
-              <Search className="h-5 w-5" />
-              <span>আমার টিকিট ও স্ট্যাটাস দেখুন</span>
-            </>
-          )}
-        </button>
-      </form>
-
-      {results.map((result) => (
-        <div
-          key={result.tracking_code}
-          className="rounded-2xl border border-amber-300 bg-white p-4 shadow-sm sm:p-6"
-        >
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3 print:hidden">
-            <div>
-              <p className="text-xs font-semibold text-slate-500">ট্র্যাকিং কোড</p>
-              <p className="font-mono text-lg font-bold text-[#1E3A8A]">
-                {result.tracking_code}
-              </p>
+            <div className="space-y-2.5">
+              <div className="overflow-hidden rounded-xl border-2 border-[#286B50] bg-black">
+                <video
+                  ref={videoRef}
+                  muted
+                  playsInline
+                  className="aspect-square w-full object-cover"
+                />
+              </div>
+              <canvas ref={canvasRef} className="hidden" />
+              <button
+                type="button"
+                onClick={stopCamera}
+                className="inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl border border-red-300 bg-white px-4 text-xs font-bold text-red-700 hover:bg-red-50"
+              >
+                <X className="h-4 w-4" />
+                <span>ক্যামেরা বন্ধ করুন (Exit Camera)</span>
+              </button>
             </div>
-            <div className="flex flex-wrap gap-1.5">
-              <span className="rounded-full bg-blue-50 px-3 py-1 text-xs font-bold text-[#1E3A8A]">
-                {getRegistrationStatusLabelBn(result.registration_status)}
+          )}
+
+          {cameraStatus && (
+            <p className="rounded-xl border border-amber-300 bg-amber-50 p-2.5 text-xs font-medium text-amber-950">
+              {cameraStatus}
+            </p>
+          )}
+
+          {/* Optional non-camera image/token fallback for desktop or blocked camera */}
+          <div className="space-y-2 border-t border-[#286B50]/15 pt-3">
+            <label className="inline-flex min-h-[40px] w-full cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-[#286B50]/25 bg-white px-3 text-xs font-bold text-[#286B50] hover:bg-[#FFF8E9]">
+              <ImageUp className="h-4 w-4" />
+              <span>টিকিটের ছবি আপলোড করে QR স্ক্যান করুন</span>
+              <input
+                type="file"
+                accept="image/png,image/jpeg,image/webp"
+                className="hidden"
+                onChange={(e) => handleQrImageUpload(e.target.files?.[0])}
+              />
+            </label>
+            <div className="flex gap-1.5">
+              <input
+                type="text"
+                value={manualQrInput}
+                onChange={(e) => setManualQrInput(e.target.value)}
+                placeholder="অথবা QR লিংক/টোকেন পেস্ট করুন"
+                className="min-h-[40px] min-w-0 flex-1 rounded-xl border border-slate-300 bg-white px-3 text-xs"
+              />
+              <button
+                type="button"
+                disabled={loading || !manualQrInput.trim()}
+                onClick={() => validateScannedQrToken(manualQrInput)}
+                className="min-h-[40px] shrink-0 rounded-xl bg-[#286B50] px-3 text-xs font-bold text-white disabled:opacity-50"
+              >
+                যাচাই
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Validation Error + Invalid Greeting */}
+      {error && (
+        <div
+          role="alert"
+          className="space-y-3 rounded-2xl border border-red-300 bg-red-50 p-4 text-sm font-semibold text-red-900"
+        >
+          <div className="flex items-start gap-2">
+            <ShieldAlert className="mt-0.5 h-5 w-5 shrink-0 text-red-700" />
+            <span>{error}</span>
+          </div>
+          {errorKind === "QR" && (
+            <PersonalizedGreetingCard
+              state="INVALID"
+              eventDateBn={eventDate}
+              venueBn={venue}
+            />
+          )}
+        </div>
+      )}
+
+      {/* Search / QR Result */}
+      {result && (
+        <div className="space-y-5">
+          {/* Status Header & Primary Ticket ID */}
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#286B50]/25 bg-white p-4 shadow-sm print:hidden">
+            <div>
+              <p className="text-xs font-semibold text-slate-500">Ticket ID</p>
+              <div className="mt-0.5 flex items-center gap-2">
+                <p className="font-mono text-2xl font-extrabold text-[#286B50]">
+                  {result.display_state === "ASSIGNMENT_PENDING"
+                    ? "অপেক্ষমাণ (Pending)"
+                    : result.ticket_id}
+                </p>
+                {result.display_state !== "ASSIGNMENT_PENDING" && (
+                  <button
+                    type="button"
+                    onClick={() => handleCopyTicketId(result.ticket_id)}
+                    className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-slate-300 px-2.5 text-xs font-bold text-slate-700 hover:bg-slate-50"
+                  >
+                    {copiedId ? (
+                      <>
+                        <Check className="h-3.5 w-3.5 text-emerald-600" />
+                        <span>কপি হয়েছে</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="h-3.5 w-3.5" />
+                        <span>Copy Ticket ID</span>
+                      </>
+                    )}
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <span
+                className={`rounded-full border px-3 py-1 text-xs font-bold ${
+                  STATUS_BADGE_META[result.display_state].cls
+                }`}
+              >
+                {STATUS_BADGE_META[result.display_state].label}
               </span>
-              <span className="rounded-full bg-amber-50 px-3 py-1 text-xs font-bold text-[#D97706]">
-                {getPaymentStatusLabelBn(result.payment_status)}
+              <span
+                className={`rounded-full border px-3 py-1 text-xs font-bold ${
+                  getPaymentBadgeMeta(result.payment_status).badgeClass
+                }`}
+              >
+                {getPaymentBadgeMeta(result.payment_status).label_bn}
               </span>
             </div>
           </div>
 
-          <div className="mt-4 space-y-5">
-            {result.participants.map((p) => (
+          {/* Personalized Greeting & Dynamic Countdown */}
+          <PersonalizedGreetingCard
+            state={result.display_state}
+            participantName={result.participant_name}
+            ticketIds={
+              result.display_state === "ASSIGNMENT_PENDING"
+                ? []
+                : [result.ticket_id]
+            }
+            checkedInAt={result.checked_in_at}
+            eventDateBn={eventDate}
+            venueBn={venue}
+          />
+
+          {/* Ticket Actions Toolbar */}
+          {result.display_state !== "CANCELLED" &&
+            result.display_state !== "ASSIGNMENT_PENDING" && (
+              <div className="flex flex-wrap gap-2 print:hidden">
+                {result.qr_token && (
+                  <>
+                    <Link
+                      href={buildTicketPublicPath(result.qr_token)}
+                      className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[#286B50] px-4 text-xs font-bold text-white hover:bg-[#1E533E]"
+                    >
+                      <ExternalLink className="h-4 w-4 text-[#F5C65D]" />
+                      <span>View Ticket</span>
+                    </Link>
+                    <button
+                      type="button"
+                      disabled={downloadingPdf}
+                      onClick={() => handleDownloadPdf(result)}
+                      className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[#1E3A8A] px-4 text-xs font-bold text-white hover:bg-[#172554] disabled:opacity-60"
+                    >
+                      <Download className="h-4 w-4 text-amber-300" />
+                      <span>
+                        {downloadingPdf
+                          ? "PDF তৈরি হচ্ছে..."
+                          : "Download Ticket PDF"}
+                      </span>
+                    </button>
+                  </>
+                )}
+                <button
+                  type="button"
+                  onClick={() => window.print()}
+                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-4 text-xs font-bold text-slate-800 hover:bg-slate-50"
+                >
+                  <Printer className="h-4 w-4" />
+                  <span>Print Ticket</span>
+                </button>
+              </div>
+            )}
+
+          {/* Detailed Digital Ticket Card (shown unless cancelled/unassigned) */}
+          {result.display_state !== "CANCELLED" &&
+            result.display_state !== "ASSIGNMENT_PENDING" && (
               <DigitalTicketCard
-                key={p.id}
                 logoSrc={logoSrc}
                 eventTitle={eventTitle}
                 organizerName={organizerName}
                 eventDate={eventDate}
                 venue={venue}
                 helplinePhone={helplinePhone}
-                trackingCode={result.tracking_code}
+                trackingCode={result.ticket_id}
                 registrationStatus={result.registration_status}
                 paymentStatus={result.payment_status}
                 dueAmount={result.due_amount}
-                participant={p}
+                participant={{
+                  id: result.ticket_id,
+                  name: result.participant_name,
+                  age_category_label_bn: result.age_category_label_bn,
+                  fee_snapshot: result.fee_snapshot,
+                  food_preference: result.food_preference,
+                  tshirt_size: result.tshirt_size,
+                  ticket_serial: result.ticket_serial,
+                  ticket_code: result.ticket_id,
+                  ticket_inventory_status: result.ticket_inventory_status,
+                  qr_token: result.qr_token,
+                  ticket_status: result.ticket_status,
+                  photo_url: result.photo_url,
+                  photo_status: result.photo_status,
+                }}
               />
-            ))}
-          </div>
+            )}
 
-          <div className="mt-5 rounded-xl border border-blue-100 bg-blue-50/60 p-3 text-xs text-slate-700 print:hidden">
-            <p>
-              <strong>মোট ফি:</strong> {formatBdt(result.total_amount, true)} •{" "}
-              <strong>পরিশোধিত:</strong> {formatBdt(result.paid_amount)} •{" "}
-              <strong>বাকি:</strong> {formatBdt(result.due_amount)}
-            </p>
-          </div>
+          {result.display_state === "ASSIGNMENT_PENDING" && (
+            <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-xs text-amber-950 print:hidden">
+              <p className="font-bold">
+                অপেক্ষমাণ তথ্য: {result.participant_name} • মোট ফি:{" "}
+                {formatBdt(result.fee_snapshot, true)}
+              </p>
+              <p className="mt-1">
+                পেমেন্ট যাচাই সম্পন্ন হলেই এই টিকিটের চূড়ান্ত QR কোড ও ডাউনলোড লিংক সক্রিয় হয়ে যাবে।
+              </p>
+            </div>
+          )}
+
+          {result.already_checked_in && (
+            <div className="flex items-center gap-2 rounded-2xl border border-teal-300 bg-teal-50 p-3.5 text-xs font-bold text-teal-900 print:hidden">
+              <CheckCircle2 className="h-4 w-4 shrink-0" />
+              <span>এই টিকিটটি ভেন্যুতে ইতিমধ্যে চেক-ইন সম্পন্ন হয়েছে।</span>
+            </div>
+          )}
         </div>
-      ))}
+      )}
     </div>
   );
 }

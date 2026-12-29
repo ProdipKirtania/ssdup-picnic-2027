@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { toBengaliDigits } from "@/lib/bengali";
+import { getPicnicCountdown } from "@/lib/picnic-countdown";
 
 interface CountdownTimerProps {
   targetIsoDate: string; // e.g. "2027-02-05T06:30:00+06:00"
@@ -12,19 +13,35 @@ interface TimeLeft {
   hours: number;
   minutes: number;
   seconds: number;
-  expired: boolean;
+  phase: "BEFORE" | "EVENT_DAY" | "AFTER";
+  headlineBn: string;
 }
 
 function computeTimeLeft(targetMs: number): TimeLeft {
-  const diff = targetMs - Date.now();
-  if (diff <= 0) {
-    return { days: 0, hours: 0, minutes: 0, seconds: 0, expired: true };
+  const now = new Date();
+  const countdown = getPicnicCountdown(now);
+  if (countdown.phase !== "BEFORE") {
+    return {
+      days: 0,
+      hours: 0,
+      minutes: 0,
+      seconds: 0,
+      phase: countdown.phase,
+      headlineBn: countdown.headlineBn,
+    };
   }
-  const days = Math.floor(diff / (1000 * 60 * 60 * 24));
+  const diff = Math.max(0, targetMs - now.getTime());
   const hours = Math.floor((diff / (1000 * 60 * 60)) % 24);
   const minutes = Math.floor((diff / (1000 * 60)) % 60);
   const seconds = Math.floor((diff / 1000) % 60);
-  return { days, hours, minutes, seconds, expired: false };
+  return {
+    days: countdown.daysRemaining,
+    hours,
+    minutes,
+    seconds,
+    phase: countdown.phase,
+    headlineBn: countdown.headlineBn,
+  };
 }
 
 export function CountdownTimer({ targetIsoDate }: CountdownTimerProps) {
@@ -55,10 +72,10 @@ export function CountdownTimer({ targetIsoDate }: CountdownTimerProps) {
     );
   }
 
-  if (timeLeft.expired) {
+  if (timeLeft.phase !== "BEFORE") {
     return (
       <div className="rounded-2xl border border-[#286B50]/25 bg-[#DFF0E3] px-4 py-3 text-center text-sm font-bold text-[#286B50] shadow-sm">
-        আনন্দ ভ্রমণের দিন উপস্থিত হয়েছে! শুভ যাত্রা।
+        {timeLeft.headlineBn}
       </div>
     );
   }

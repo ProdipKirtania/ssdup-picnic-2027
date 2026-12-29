@@ -73,6 +73,25 @@ export function formatSerialEn(serial: number): string {
   return String(serial).padStart(3, "0");
 }
 
+/** Normalizes Ticket ID (e.g. "ssdup-০০০১", "SSDUP-1", "SSDUP-0001") -> "SSDUP-0001". */
+export function normalizeTicketId(raw: string): string {
+  const cleaned = normalizeDigits(raw).trim().toUpperCase().replace(/\s+/g, "");
+  const match = /^SSDUP-(\d{1,4})$/.exec(cleaned);
+  if (!match) return cleaned;
+  const num = Number.parseInt(match[1], 10);
+  if (Number.isNaN(num) || num < 1 || num > 500) return cleaned;
+  return `SSDUP-${String(num).padStart(4, "0")}`;
+}
+
+/** Validates canonical SSDUP-0001..SSDUP-0500 Ticket ID format. */
+export function isValidSsdupTicketId(raw: string): boolean {
+  const norm = normalizeTicketId(raw);
+  const match = /^SSDUP-(\d{4})$/.exec(norm);
+  if (!match) return false;
+  const num = Number.parseInt(match[1], 10);
+  return num >= 1 && num <= 500;
+}
+
 export function getRegistrationStatusLabelBn(status: RegistrationStatus): string {
   const map: Record<RegistrationStatus, string> = {
     DRAFT: "খসড়া",

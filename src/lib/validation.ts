@@ -1,5 +1,11 @@
 import { z } from "zod";
-import { isValidBdPhone, normalizeBdPhone, normalizeDigits } from "@/lib/bengali";
+import {
+  isValidBdPhone,
+  isValidSsdupTicketId,
+  normalizeBdPhone,
+  normalizeDigits,
+  normalizeTicketId,
+} from "@/lib/bengali";
 
 export const foodPreferenceSchema = z.enum(["আমিষ", "নিরামিষ"]);
 
@@ -128,6 +134,25 @@ export const registrationSubmitSchema = z.object({
   allow_duplicate_phone: z.boolean().optional().default(false),
 });
 
+export const ticketSearchSchema = z.object({
+  ticket_id: z
+    .string()
+    .trim()
+    .min(1, "Ticket ID দিন (যেমন: SSDUP-0001)")
+    .transform((val) => normalizeTicketId(val))
+    .refine((val) => isValidSsdupTicketId(val), {
+      message: "সঠিক Ticket ID লিখুন (যেমন: SSDUP-0001)",
+    }),
+  mobile: z
+    .string()
+    .trim()
+    .min(1, "নিবন্ধিত মোবাইল নম্বর দিন")
+    .transform((val) => normalizeBdPhone(val))
+    .refine((val) => isValidBdPhone(val), {
+      message: "সঠিক ১১ সংখ্যার মোবাইল নম্বর দিন (যেমন: 017XXXXXXXX)",
+    }),
+});
+
 export const lookupQuerySchema = z
   .object({
     tracking_code: z.string().trim().max(30).optional().default(""),
@@ -138,21 +163,22 @@ export const lookupQuerySchema = z
       .transform((val) => (val.trim() ? normalizeBdPhone(val) : "")),
   })
   .superRefine((data, ctx) => {
-    if (!data.tracking_code && !data.phone) {
+    if (!data.tracking_code || !data.phone) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         path: ["tracking_code"],
-        message: "ট্র্যাকিং কোড অথবা মোবাইল নম্বর দিন",
+        message: "ট্র্যাকিং কোড এবং নিবন্ধিত মোবাইল নম্বর—উভয়টিই প্রদান করুন",
       });
+      return;
     }
-    if (data.tracking_code && data.tracking_code.length < 4) {
+    if (data.tracking_code.length < 4) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         path: ["tracking_code"],
         message: "সঠিক ট্র্যাকিং কোড লিখুন (যেমন: ANV27-XXXXXX)",
       });
     }
-    if (data.phone && !isValidBdPhone(data.phone)) {
+    if (!isValidBdPhone(data.phone)) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         path: ["phone"],

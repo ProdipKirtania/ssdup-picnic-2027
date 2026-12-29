@@ -22,6 +22,7 @@ import {
   Utensils,
 } from "lucide-react";
 import { ParticipantPhotoCapture } from "@/components/ParticipantPhotoCapture";
+import { PersonalizedGreetingCard } from "@/components/PersonalizedGreetingCard";
 import { QrCodeImage } from "@/components/QrCodeImage";
 import {
   formatBdt,
@@ -59,40 +60,48 @@ export function PublicDigitalTicketView({
 
   if (ticket.status === "INVALID") {
     return (
-      <div className="mx-auto max-w-lg rounded-3xl border-2 border-red-300 bg-white p-6 text-center shadow-md sm:p-8">
-        <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-2xl bg-red-100 text-red-700">
-          <ShieldAlert className="h-9 w-9" />
+        <div className="mx-auto max-w-lg space-y-4">
+          <div className="rounded-3xl border-2 border-red-300 bg-white p-6 text-center shadow-md sm:p-8">
+            <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-2xl bg-red-100 text-red-700">
+              <ShieldAlert className="h-9 w-9" />
+            </div>
+            <h1 className="mt-4 text-xl font-bold text-red-900 sm:text-2xl">
+              অবৈধ বা মেয়াদোত্তীর্ণ টিকিট লিংক
+            </h1>
+            <p className="mt-2 text-sm leading-relaxed text-slate-700">
+              {ticket.message_bn ||
+                "দুঃখিত, এই ডিজিটাল টিকিটটি খুঁজে পাওয়া যায়নি। অনুগ্রহ করে সঠিক QR কোড স্ক্যান করুন অথবা আপনার Ticket ID দিয়ে টিকিট খুঁজুন।"}
+            </p>
+            <div className="mt-6 flex flex-col gap-2.5 sm:flex-row sm:justify-center">
+              <Link
+                href="/my-ticket"
+                className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-2xl bg-[#286B50] px-5 text-sm font-bold text-white hover:bg-[#1E533E]"
+              >
+                <Ticket className="h-4 w-4 text-[#F5C65D]" />
+                <span>আমার টিকিট খুঁজুন</span>
+              </Link>
+              <Link
+                href="/"
+                className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-2xl border border-[#286B50]/25 bg-[#FFF8E9] px-5 text-sm font-bold text-[#286B50] hover:bg-[#DFF0E3]"
+              >
+                <Home className="h-4 w-4" />
+                <span>হোম পেজে যান</span>
+              </Link>
+            </div>
+          </div>
+          <PersonalizedGreetingCard
+            state="INVALID"
+            eventDateBn={eventDate}
+            venueBn={venue}
+          />
         </div>
-        <h1 className="mt-4 text-xl font-bold text-red-900 sm:text-2xl">
-          অবৈধ বা মেয়াদোত্তীর্ণ টিকিট লিংক
-        </h1>
-        <p className="mt-2 text-sm leading-relaxed text-slate-700">
-          {ticket.message_bn ||
-            "দুঃখিত, এই ডিজিটাল টিকিটটি খুঁজে পাওয়া যায়নি। অনুগ্রহ করে সঠিক QR কোড স্ক্যান করুন অথবা আপনার ট্র্যাকিং কোড দিয়ে টিকিট খুঁজুন।"}
-        </p>
-        <div className="mt-6 flex flex-col gap-2.5 sm:flex-row sm:justify-center">
-          <Link
-            href="/my-ticket"
-            className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-2xl bg-[#286B50] px-5 text-sm font-bold text-white hover:bg-[#1E533E]"
-          >
-            <Ticket className="h-4 w-4 text-[#F5C65D]" />
-            <span>আমার টিকিট খুঁজুন</span>
-          </Link>
-          <Link
-            href="/"
-            className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-2xl border border-[#286B50]/25 bg-[#FFF8E9] px-5 text-sm font-bold text-[#286B50] hover:bg-[#DFF0E3]"
-          >
-            <Home className="h-4 w-4" />
-            <span>হোম পেজে যান</span>
-          </Link>
-        </div>
-      </div>
-    );
-  }
+      );
+    }
 
   if (ticket.status === "REVOKED") {
     return (
-      <div className="mx-auto max-w-lg rounded-3xl border-2 border-red-400 bg-white p-6 text-center shadow-md sm:p-8">
+      <div className="mx-auto max-w-lg space-y-4">
+        <div className="rounded-3xl border-2 border-red-400 bg-white p-6 text-center shadow-md sm:p-8">
         <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-2xl bg-red-100 text-red-700">
           <Ban className="h-9 w-9" />
         </div>
@@ -123,6 +132,13 @@ export function PublicDigitalTicketView({
           </Link>
         </div>
       </div>
+      <PersonalizedGreetingCard
+        state="CANCELLED"
+        participantName={ticket.name}
+        eventDateBn={eventDate}
+        venueBn={venue}
+      />
+      </div>
     );
   }
 
@@ -133,6 +149,16 @@ export function PublicDigitalTicketView({
   const registrationStatus = ticket.registration_status || "PENDING";
   const paymentMeta = getPaymentBadgeMeta(paymentStatus);
   const qrUrl = ticket.qr_token ? buildTicketQrUrl(ticket.qr_token) : "";
+  const canonicalTicketId =
+    ticket.ticket_code || `SSDUP-${String(serial).padStart(4, "0")}`;
+  const isPaid = paymentStatus === "PAID" || paymentStatus === "FREE";
+  const greetingState = ticket.already_checked_in
+    ? "CHECKED_IN"
+    : ticket.ticket_inventory_status === "RESERVED" && !isPaid
+    ? "ASSIGNMENT_PENDING"
+    : !isPaid
+    ? "PAYMENT_PENDING"
+    : "ASSIGNED";
 
   async function handleDownloadPdf() {
     if (!ticket.qr_token || !ticket.name) return;
@@ -175,6 +201,16 @@ export function PublicDigitalTicketView({
 
   return (
     <div className="mx-auto max-w-xl space-y-4">
+      <div className="print:hidden">
+        <PersonalizedGreetingCard
+          state={greetingState}
+          participantName={ticket.name}
+          ticketIds={[canonicalTicketId]}
+          checkedInAt={ticket.checked_in_at}
+          eventDateBn={eventDate}
+          venueBn={venue}
+        />
+      </div>
       <article className="overflow-hidden rounded-3xl border-2 border-[#286B50] bg-white shadow-xl">
         {/* Top Branded Header */}
         <header className="bg-gradient-to-br from-[#286B50] to-[#1D513C] p-4 text-white sm:p-6">

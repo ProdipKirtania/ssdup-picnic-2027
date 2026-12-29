@@ -5,6 +5,7 @@ import {
   ArrowRight,
   CalendarDays,
   ExternalLink,
+  LogIn,
   MapPin,
   Phone,
   Ticket,
@@ -118,20 +119,27 @@ export default async function LandingPage() {
                   <CountdownTimer targetIsoDate="2027-02-05T06:30:00+06:00" />
                 </div>
 
-                <div className="mt-5 flex w-full max-w-md flex-col gap-2.5 sm:flex-row">
+                <div className="mt-5 grid w-full max-w-lg grid-cols-1 gap-2.5 sm:grid-cols-3">
+                  <Link
+                    href="/my-ticket"
+                    className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-2xl border border-[#286B50]/30 bg-white px-4 text-sm font-bold text-[#286B50] shadow-xs transition-colors hover:bg-[#DFF0E3]/60"
+                  >
+                    <Ticket className="h-4 w-4 shrink-0" />
+                    <span>টিকিট চেক</span>
+                  </Link>
                   <Link
                     href="/register"
-                    className="inline-flex min-h-[48px] flex-1 items-center justify-center gap-2 rounded-2xl bg-[#286B50] px-6 text-base font-bold text-white shadow-sm transition-colors hover:bg-[#1E533E]"
+                    className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-2xl bg-[#286B50] px-4 text-sm font-bold text-white shadow-sm transition-colors hover:bg-[#1E533E]"
                   >
-                    <span>এখনই নিবন্ধন করুন</span>
+                    <span>পিকনিক নিবন্ধন</span>
                     <ArrowRight className="h-4 w-4 shrink-0 text-[#F5C65D]" />
                   </Link>
                   <Link
-                    href="/my-ticket"
-                    className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-2xl border border-[#286B50]/25 bg-white px-5 text-base font-bold text-[#286B50] transition-colors hover:bg-[#DFF0E3]/60"
+                    href="/admin/login"
+                    className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-2xl border border-[#286B50]/25 bg-[#F5C65D]/40 px-4 text-sm font-bold text-[#1B4936] transition-colors hover:bg-[#F5C65D]/70"
                   >
-                    <Ticket className="h-4 w-4 shrink-0" />
-                    <span>আমার টিকিট</span>
+                    <LogIn className="h-4 w-4 shrink-0" />
+                    <span>ইউজার লগইন</span>
                   </Link>
                 </div>
               </div>

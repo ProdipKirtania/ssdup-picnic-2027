@@ -84,6 +84,7 @@ import {
   getRegistrationStatusLabelBn,
   isValidBdPhone,
   normalizeBdPhone,
+  normalizeTicketId,
 } from "@/lib/bengali";
 import { hasFinancialAccess } from "@/lib/auth/rbac";
 import {
@@ -4527,10 +4528,13 @@ export function getMockPublicDigitalTicketByToken(
     participant.ticket_code ??
     invSlot?.ticket_code ??
     formatCanonicalTicketCode(participant.ticket_serial);
+  const gateCheck = state.eventCheckins.find(
+    (c) => c.participant_id === participant.id && c.check_type === "GATE_ARRIVAL"
+  );
   return {
     status: "ACTIVE",
     participant_id: participant.id,
-    public_ticket_id: `${trackingCode}-${canonicalCode}`,
+    public_ticket_id: canonicalCode,
     ticket_serial: participant.ticket_serial,
     ticket_code: canonicalCode,
     ticket_inventory_status: invSlot?.inventory_status,
@@ -4546,7 +4550,119 @@ export function getMockPublicDigitalTicketByToken(
     payment_status: reg.payment_status,
     due_amount: reg.due_amount,
     ticket_status: ticket.status,
+    already_checked_in: Boolean(gateCheck),
+    checked_in_at: gateCheck?.device_timestamp ?? null,
     qr_token: qr.token,
+    photo_url:
+      participant.photo_status === "APPROVED"
+        ? participant.photo_url ?? null
+        : null,
+    photo_status: participant.photo_status ?? "NONE",
+    photo_rejection_reason:
+      participant.photo_status === "REJECTED"
+        ? participant.photo_rejection_reason ?? ""
+        : "",
+  };
+}
+
+export function findMockTicketByCodeAndPhone(
+  ticketCode: string,
+  normalizedMobile: string
+): PublicDigitalTicketData | null {
+  const state = loadState();
+  const cleanCode = normalizeTicketId(ticketCode);
+  const cleanPhone = normalizeBdPhone(normalizedMobile);
+
+  // Match participant assigned to this Ticket ID via participants.ticket_code or ticketInventory
+  const invSlot = state.ticketInventory.find(
+    (inv) =>
+      inv.ticket_code === cleanCode &&
+      inv.inventory_status !== "AVAILABLE" &&
+      Boolean(inv.participant_id)
+  );
+  const participant =
+    (invSlot?.participant_id
+      ? state.participants.find((p) => p.id === invSlot.participant_id)
+      : null) ||
+    state.participants.find(
+      (p) =>
+        (p.ticket_code || formatCanonicalTicketCode(p.ticket_serial)) === cleanCode
+    );
+
+  if (!participant) {
+    return null;
+  }
+
+  const reg = state.registrations.find((r) => r.id === participant.registration_id);
+  const family = state.families.find((f) => f.id === participant.family_id);
+  if (!reg || !family) {
+    return null;
+  }
+
+  const partPhone = normalizeBdPhone(participant.phone || "");
+  const famPhone = normalizeBdPhone(family.primary_phone || "");
+  if (partPhone !== cleanPhone && famPhone !== cleanPhone) {
+    return null;
+  }
+
+  const ensured = ensureTicketAndQrForParticipant(
+    state,
+    participant,
+    reg.channel,
+    reg.registration_status
+  );
+  if (ensured.mutated) saveState(state);
+
+  const isRevoked =
+    ensured.ticket.status === "REVOKED" ||
+    reg.registration_status === "VOID" ||
+    reg.registration_status === "REJECTED" ||
+    invSlot?.inventory_status === "CANCELLED";
+
+  if (isRevoked) {
+    return {
+      status: "REVOKED",
+      message_bn: "এই টিকিটটি বাতিল বা ভয়েড করা হয়েছে। প্রয়োজনে আয়োজক কমিটির সাথে যোগাযোগ করুন।",
+      ticket_serial: participant.ticket_serial,
+      ticket_code: cleanCode,
+      name: participant.name,
+      registration_status: reg.registration_status,
+      payment_status: reg.payment_status,
+      ticket_status: "REVOKED",
+      already_checked_in: false,
+      checked_in_at: null,
+      qr_token: null,
+    };
+  }
+
+  const gateCheck = state.eventCheckins.find(
+    (c) => c.participant_id === participant.id && c.check_type === "GATE_ARRIVAL"
+  );
+  const effectiveQr =
+    ensured.qrToken?.status === "ACTIVE" ? ensured.qrToken.token : null;
+
+  return {
+    status: "ACTIVE",
+    participant_id: participant.id,
+    public_ticket_id: cleanCode,
+    ticket_serial: participant.ticket_serial,
+    ticket_code: cleanCode,
+    ticket_inventory_status: invSlot?.inventory_status,
+    reserved_until: invSlot?.reserved_until ?? null,
+    tracking_code: family.tracking_code,
+    name: participant.name,
+    age_category_label_bn: participant.age_category_label_bn,
+    fee_snapshot: participant.fee_snapshot,
+    food_preference: participant.food_preference,
+    tshirt_size: participant.tshirt_size,
+    channel: reg.channel,
+    registration_status: reg.registration_status,
+    payment_status: reg.payment_status,
+    due_amount: reg.due_amount,
+    ticket_status: ensured.ticket.status,
+    already_checked_in: Boolean(gateCheck),
+    checked_in_at: gateCheck?.device_timestamp ?? null,
+    qr_token: effectiveQr,
     photo_url:
       participant.photo_status === "APPROVED"
         ? participant.photo_url ?? null

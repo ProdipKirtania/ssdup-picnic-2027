@@ -20,9 +20,9 @@ import {
 import { BuildingSelect } from "@/components/BuildingSelect";
 import { DigitalTicketCard } from "@/components/DigitalTicketCard";
 import { ParticipantPhotoCapture } from "@/components/ParticipantPhotoCapture";
+import { PersonalizedGreetingCard } from "@/components/PersonalizedGreetingCard";
 import {
   formatBdt,
-  formatSerialBn,
   getPaymentMethodLabelBn,
   getPaymentStatusLabelBn,
   getRegistrationStatusLabelBn,
@@ -32,6 +32,8 @@ import {
   toBengaliDigits,
 } from "@/lib/bengali";
 import { calculateFamilyTotal, resolveAgeCategory } from "@/lib/fee";
+import { downloadDigitalTicketPdf } from "@/lib/ticket-pdf";
+import { buildTicketPublicPath } from "@/lib/ticket-url";
 import type {
   BuildingOption,
   FeeTier,
@@ -571,50 +573,107 @@ export function RegistrationForm({
 
   // SUCCESS SCREEN
   if (step === "success" && confirmation) {
+    const isPaidOrFree =
+      confirmation.payment_status === "PAID" ||
+      confirmation.payment_status === "FREE";
+    const isConfirmedAssigned =
+      isPaidOrFree &&
+      confirmation.participants.every(
+        (p) => p.ticket_inventory_status !== "RESERVED"
+      );
+    const assignedTicketIds = isConfirmedAssigned
+      ? confirmation.participants.map(
+          (p) => p.ticket_code || `SSDUP-${String(p.ticket_serial).padStart(4, "0")}`
+        )
+      : [];
+
     return (
       <div className="space-y-5">
+        {/* Personalized Greeting & Countdown (Adapts to Confirmed vs Pending) */}
+        <PersonalizedGreetingCard
+          state={isConfirmedAssigned ? "REGISTRATION_CONFIRMED" : "REGISTRATION_PENDING"}
+          isFamily={confirmation.participants.length > 1}
+          ticketIds={assignedTicketIds}
+          referenceCode={confirmation.tracking_code}
+          eventDateBn={eventDate}
+          venueBn={venue}
+        />
+
         <div className="rounded-2xl border border-emerald-300 bg-white p-5 shadow-sm sm:p-6">
           <div className="flex flex-col items-center text-center">
-            <div className="flex h-14 w-14 items-center justify-center rounded-full bg-emerald-100 text-emerald-700">
+            <div
+              className={`flex h-14 w-14 items-center justify-center rounded-full ${
+                isConfirmedAssigned
+                  ? "bg-emerald-100 text-emerald-700"
+                  : "bg-amber-100 text-amber-800"
+              }`}
+            >
               <CheckCircle2 className="h-8 w-8" />
             </div>
-            <h2 className="mt-3 text-xl font-bold text-emerald-800 sm:text-2xl">
-              {confirmation.participants.length === 1
-                ? "নিবন্ধন সফল হয়েছে!"
-                : "পরিবার নিবন্ধন সফল হয়েছে!"}
+            <h2 className="mt-3 text-xl font-bold text-[#286B50] sm:text-2xl">
+              {isConfirmedAssigned
+                ? confirmation.participants.length === 1
+                  ? "নিবন্ধন ও টিকিট বরাদ্দ সম্পন্ন হয়েছে!"
+                  : "পরিবার নিবন্ধন ও টিকিট বরাদ্দ সম্পন্ন হয়েছে!"
+                : "নিবন্ধন জমা হয়েছে — টিকিট বরাদ্দ অপেক্ষমাণ (Ticket Assignment Pending)"}
             </h2>
             <p className="mt-1 text-sm text-slate-600">
               {eventTitle} • {eventDate}
             </p>
 
-            {/* Tracking Code Box */}
-            <div className="mt-5 w-full rounded-2xl border-2 border-dashed border-[#D97706] bg-amber-50/70 p-4">
-              <p className="text-xs font-bold text-amber-900">
-                আপনার ইউনিক ট্র্যাকিং কোড (সংরক্ষণ করুন)
-              </p>
-              <div className="mt-1.5 flex items-center justify-center gap-2">
-                <span className="font-mono text-2xl font-bold tracking-wider text-[#1E3A8A]">
-                  {confirmation.tracking_code}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => handleCopyTracking(confirmation.tracking_code)}
-                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-amber-300 bg-white px-3 text-xs font-bold text-[#1E3A8A] hover:bg-amber-50"
-                >
-                  {copiedTracking ? (
-                    <>
-                      <Check className="h-4 w-4 text-emerald-600" />
-                      <span>কপি হয়েছে</span>
-                    </>
-                  ) : (
-                    <>
-                      <Copy className="h-4 w-4" />
-                      <span>কপি</span>
-                    </>
-                  )}
-                </button>
+            {/* Primary Ticket IDs Box (when assigned) OR Order Reference Box (when pending) */}
+            {isConfirmedAssigned ? (
+              <div className="mt-5 w-full rounded-2xl border-2 border-[#286B50]/35 bg-[#DFF0E3]/55 p-4">
+                <p className="text-xs font-bold text-[#286B50]">
+                  আপনার বরাদ্দকৃত Ticket ID
+                </p>
+                <div className="mt-2 flex flex-wrap items-center justify-center gap-2">
+                  {assignedTicketIds.map((tid) => (
+                    <button
+                      key={tid}
+                      type="button"
+                      onClick={() => handleCopyTracking(tid)}
+                      className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl bg-[#286B50] px-3.5 font-mono text-base font-bold text-white shadow-xs hover:bg-[#1E533E]"
+                    >
+                      <span>{tid}</span>
+                      {copiedTracking ? (
+                        <Check className="h-4 w-4 text-[#F5C65D]" />
+                      ) : (
+                        <Copy className="h-4 w-4 text-[#F5C65D]" />
+                      )}
+                    </button>
+                  ))}
+                </div>
               </div>
-            </div>
+            ) : (
+              <div className="mt-5 w-full rounded-2xl border-2 border-dashed border-amber-400 bg-amber-50/70 p-4">
+                <p className="text-xs font-bold text-amber-900">
+                  রেজিস্ট্রেশন রেফারেন্স (পেমেন্ট যাচাই শেষে Ticket ID সক্রিয় হবে)
+                </p>
+                <div className="mt-1.5 flex items-center justify-center gap-2">
+                  <span className="font-mono text-xl font-bold tracking-wider text-[#1E3A8A]">
+                    {confirmation.tracking_code}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => handleCopyTracking(confirmation.tracking_code)}
+                    className="inline-flex min-h-[40px] items-center gap-1 rounded-xl border border-amber-300 bg-white px-3 text-xs font-bold text-[#1E3A8A]"
+                  >
+                    {copiedTracking ? (
+                      <>
+                        <Check className="h-4 w-4 text-emerald-600" />
+                        <span>কপি হয়েছে</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="h-4 w-4" />
+                        <span>কপি</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              </div>
+            )}
 
             {/* Status Badges */}
             <div className="mt-4 flex flex-wrap justify-center gap-2">
@@ -637,45 +696,124 @@ export function RegistrationForm({
             </div>
           </div>
 
-          {/* Participant Serials */}
+          {/* Participant Ticket Summary Table */}
           <div className="mt-6 border-t border-slate-100 pt-5">
-            <h3 className="flex items-center gap-2 text-base font-bold text-[#1E3A8A]">
+            <h3 className="flex items-center gap-2 text-base font-bold text-[#286B50]">
               <Ticket className="h-5 w-5 text-[#D97706]" />
-              <span>অংশগ্রহণকারী ও বরাদ্দকৃত টিকিট সিরিয়াল</span>
+              <span>অংশগ্রহণকারী ও টিকিট সারসংক্ষেপ</span>
             </h3>
-            <div className="mt-3 space-y-4">
-              {confirmation.participants.map((p, idx) => {
-                const draftMember = members[idx];
-                return (
-                  <div key={p.id} className="space-y-2.5">
-                    <div className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 bg-[#FFFDF7] p-3.5">
-                      <div className="min-w-0">
-                        <p className="truncate text-base font-bold text-slate-900">
-                          {p.name}
-                        </p>
-                        <p className="text-xs text-slate-600">
-                          {p.age_category_label_bn} • {p.food_preference}
-                          {p.tshirt_size !== "NONE"
-                            ? ` • টি-শার্ট: ${p.tshirt_size}`
-                            : ""}
-                        </p>
-                      </div>
-                      <div className="shrink-0 text-right">
-                        <span className="inline-block rounded-lg bg-[#286B50] px-2.5 py-1 font-mono text-xs font-bold text-white">
-                          {p.ticket_code || `সিরিয়াল #${formatSerialBn(p.ticket_serial)}`}
-                        </span>
-                        {p.ticket_inventory_status === "RESERVED" && (
-                          <p className="mt-1 text-[11px] font-bold text-amber-800">
-                            সংরক্ষিত (১৫ মিনিট মেয়াদ)
-                          </p>
-                        )}
-                        <p className="mt-1 text-xs font-bold text-[#B91C1C]">
-                          {formatBdt(p.fee_snapshot, true)}
-                        </p>
-                      </div>
-                    </div>
 
+            <div className="mt-3 overflow-x-auto rounded-xl border border-slate-200">
+              <table className="w-full min-w-[520px] text-left text-xs sm:text-sm">
+                <thead className="bg-[#DFF0E3]/65 text-[#286B50]">
+                  <tr>
+                    <th className="px-3 py-2.5 font-bold">Participant</th>
+                    <th className="px-3 py-2.5 font-bold">Ticket ID</th>
+                    <th className="px-3 py-2.5 font-bold">QR Code</th>
+                    <th className="px-3 py-2.5 font-bold">Status</th>
+                    <th className="px-3 py-2.5 font-bold text-right">অ্যাকশন</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 bg-white">
+                  {confirmation.participants.map((p) => {
+                    const tid =
+                      p.ticket_code ||
+                      `SSDUP-${String(p.ticket_serial).padStart(4, "0")}`;
+                    const itemConfirmed =
+                      isPaidOrFree && p.ticket_inventory_status !== "RESERVED";
+                    return (
+                      <tr key={p.id}>
+                        <td className="px-3 py-2.5 font-bold text-slate-900">
+                          {p.name}
+                          <p className="text-[11px] font-normal text-slate-500">
+                            {p.age_category_label_bn} • {formatBdt(p.fee_snapshot, true)}
+                          </p>
+                        </td>
+                        <td className="px-3 py-2.5 font-mono font-bold text-[#286B50]">
+                          {itemConfirmed ? tid : "অপেক্ষমাণ (Pending)"}
+                        </td>
+                        <td className="px-3 py-2.5">
+                          {itemConfirmed && p.qr_token ? "Unique QR" : "যাচাইয়ের পর"}
+                        </td>
+                        <td className="px-3 py-2.5">
+                          <span
+                            className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+                              itemConfirmed
+                                ? "bg-emerald-100 text-emerald-800"
+                                : "bg-amber-100 text-amber-900"
+                            }`}
+                          >
+                            {itemConfirmed ? "Assigned" : "Pending"}
+                          </span>
+                        </td>
+                        <td className="px-3 py-2.5 text-right">
+                          {itemConfirmed && p.qr_token ? (
+                            <div className="inline-flex flex-wrap justify-end gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => handleCopyTracking(tid)}
+                                className="rounded-lg border border-slate-300 px-2 py-1 text-[11px] font-bold text-slate-700 hover:bg-slate-50"
+                              >
+                                Copy ID
+                              </button>
+                              <Link
+                                href={buildTicketPublicPath(p.qr_token)}
+                                className="rounded-lg bg-[#286B50] px-2 py-1 text-[11px] font-bold text-white"
+                              >
+                                View
+                              </Link>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  downloadDigitalTicketPdf({
+                                    logoSrc,
+                                    eventTitle,
+                                    organizerName,
+                                    eventDate,
+                                    venue,
+                                    helplinePhone,
+                                    trackingCode: tid,
+                                    ticketSerial: p.ticket_serial,
+                                    ticketCode: tid,
+                                    name: p.name,
+                                    ageCategoryLabelBn: p.age_category_label_bn,
+                                    feeSnapshot: p.fee_snapshot,
+                                    foodPreference: p.food_preference,
+                                    tshirtSize: p.tshirt_size,
+                                    registrationStatus: confirmation.registration_status,
+                                    paymentStatus: confirmation.payment_status,
+                                    dueAmount: confirmation.total_amount,
+                                    qrToken: p.qr_token!,
+                                  })
+                                }
+                                className="rounded-lg bg-[#1E3A8A] px-2 py-1 text-[11px] font-bold text-white"
+                              >
+                                PDF
+                              </button>
+                            </div>
+                          ) : (
+                            <Link
+                              href="/my-ticket"
+                              className="text-[11px] font-bold text-[#286B50] underline"
+                            >
+                              Check Status
+                            </Link>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+
+            {isConfirmedAssigned && (
+              <div className="mt-4 space-y-4">
+                {confirmation.participants.map((p, idx) => {
+                  const draftMember = members[idx];
+                  return (
                     <DigitalTicketCard
+                      key={p.id}
                       logoSrc={logoSrc}
                       eventTitle={eventTitle}
                       organizerName={organizerName}
@@ -697,22 +835,33 @@ export function RegistrationForm({
                         remarks: draftMember?.remarks,
                       }}
                     />
-                  </div>
-                );
-              })}
-            </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
 
-          <div className="mt-6 flex flex-col gap-2.5 sm:flex-row">
+          <div className="mt-6 flex flex-col gap-2.5 sm:flex-row print:hidden">
             <Link
-              href={`/my-ticket?tracking=${encodeURIComponent(
-                confirmation.tracking_code
-              )}`}
-              className="inline-flex min-h-[48px] flex-1 items-center justify-center gap-2 rounded-xl bg-[#1E3A8A] px-4 text-sm font-bold text-white hover:bg-[#172554]"
+              href={
+                isConfirmedAssigned && assignedTicketIds[0]
+                  ? `/my-ticket?ticket=${encodeURIComponent(assignedTicketIds[0])}`
+                  : "/my-ticket"
+              }
+              className="inline-flex min-h-[48px] flex-1 items-center justify-center gap-2 rounded-xl bg-[#286B50] px-4 text-sm font-bold text-white hover:bg-[#1E533E]"
             >
-              <Ticket className="h-4 w-4" />
-              <span>আমার টিকিট ও স্ট্যাটাস দেখুন</span>
+              <Ticket className="h-4 w-4 text-[#F5C65D]" />
+              <span>Check Ticket Status</span>
             </Link>
+            {isConfirmedAssigned && (
+              <button
+                type="button"
+                onClick={() => window.print()}
+                className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-xl border border-[#286B50]/30 bg-white px-4 text-sm font-bold text-[#286B50] hover:bg-[#DFF0E3]/60"
+              >
+                <span>Print Ticket</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={handleStartNew}
