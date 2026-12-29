@@ -212,19 +212,29 @@ export function TicketInventoryGrid({
     },
   });
 
+  const safeSummary = data?.summary || {
+    total: 0,
+    available: 0,
+    reserved: 0,
+    sold: 0,
+    cancelled: 0,
+    reservation_ttl_minutes: 2880,
+  };
+  const safeItems = useMemo(() => (Array.isArray(data?.items) ? data.items : []), [data?.items]);
+
   const bookedCount =
-    data.summary.booked ??
-    data.items.filter((i) => resolveCellState(i) === "BOOKED").length;
+    safeSummary.booked ??
+    safeItems.filter((i) => resolveCellState(i) === "BOOKED").length;
   const pendingApprovalCount =
-    data.summary.pending_approval ??
-    data.items.filter((i) => resolveCellState(i) === "PAYMENT_PENDING").length;
+    safeSummary.pending_approval ??
+    safeItems.filter((i) => resolveCellState(i) === "PAYMENT_PENDING").length;
 
   const activeRange =
     RANGE_TABS.find((t) => t.key === rangeKey) || RANGE_TABS[0];
 
   const filteredItems = useMemo(() => {
     const q = normalizeDigits(query).trim().toLowerCase();
-    return data.items.filter((item) => {
+    return safeItems.filter((item) => {
       if (!q && rangeKey !== "ALL") {
         if (item.ticket_seq < activeRange.min || item.ticket_seq > activeRange.max) {
           return false;
@@ -241,8 +251,8 @@ export function TicketInventoryGrid({
         if (normCh !== channelFilter) return false;
       }
       if (q) {
-        const matchesCode = item.ticket_code.toLowerCase().includes(q);
-        const matchesSeq = String(item.ticket_seq) === q;
+        const matchesCode = (item.ticket_code || "").toLowerCase().includes(q);
+        const matchesSeq = String(item.ticket_seq ?? "") === q;
         const matchesTracking = (item.tracking_code || "").toLowerCase().includes(q);
         const matchesName = (item.participant_name || "").toLowerCase().includes(q);
         const matchesPhone = (item.participant_phone || "").includes(q);
@@ -258,7 +268,7 @@ export function TicketInventoryGrid({
       }
       return true;
     });
-  }, [data.items, query, rangeKey, activeRange, statusFilter, channelFilter]);
+  }, [safeItems, query, rangeKey, activeRange, statusFilter, channelFilter]);
 
   return (
     <div className="space-y-4">
@@ -280,7 +290,7 @@ export function TicketInventoryGrid({
             <span>{liveConnected ? "লাইভ সিঙ্ক সক্রিয়" : "পুনঃসংযোগ হচ্ছে"}</span>
           </span>
           <span className="text-xs text-slate-600">
-            মোট ক্যাপ: <strong>{toBengaliDigits(data.summary.total)}</strong> টি একক টিকিট (SSDUP-0001–0500)
+            মোট ক্যাপ: <strong>{toBengaliDigits(safeSummary.total)}</strong> টি একক টিকিট (SSDUP-0001–0500)
           </span>
         </div>
 
@@ -314,13 +324,13 @@ export function TicketInventoryGrid({
         <div className="rounded-2xl border border-slate-200 bg-white p-3 shadow-xs">
           <p className="text-[11px] font-semibold text-slate-600">মোট ইনভেন্টরি</p>
           <p className="mt-1 text-xl font-extrabold text-[#1E3A8A]">
-            {toBengaliDigits(data.summary.total)}
+            {toBengaliDigits(safeSummary.total)}
           </p>
         </div>
         <div className="rounded-2xl border border-emerald-200 bg-emerald-50/60 p-3 shadow-xs">
           <p className="text-[11px] font-semibold text-emerald-800">খালি (Available)</p>
           <p className="mt-1 text-xl font-extrabold text-emerald-700">
-            {toBengaliDigits(data.summary.available)}
+            {toBengaliDigits(safeSummary.available)}
           </p>
         </div>
         <div className="rounded-2xl border border-blue-200 bg-blue-50/60 p-3 shadow-xs">
@@ -338,13 +348,13 @@ export function TicketInventoryGrid({
         <div className="rounded-2xl border border-red-200 bg-red-50/60 p-3 shadow-xs">
           <p className="text-[11px] font-semibold text-red-800">বিক্রিত (Sold)</p>
           <p className="mt-1 text-xl font-extrabold text-red-700">
-            {toBengaliDigits(data.summary.sold)}
+            {toBengaliDigits(safeSummary.sold)}
           </p>
         </div>
         <div className="rounded-2xl border border-slate-200 bg-slate-50 p-3 shadow-xs">
           <p className="text-[11px] font-semibold text-slate-600">বাতিল (Cancelled)</p>
           <p className="mt-1 text-xl font-extrabold text-slate-700">
-            {toBengaliDigits(data.summary.cancelled)}
+            {toBengaliDigits(safeSummary.cancelled)}
           </p>
         </div>
       </div>
