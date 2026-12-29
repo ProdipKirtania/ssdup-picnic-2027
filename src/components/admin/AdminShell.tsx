@@ -255,6 +255,26 @@ export function AdminShell({
 
           <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
             {(isSuperAdmin(user) ||
+              hasAnyPermission(user, [
+                "TICKET_INVENTORY_VIEW",
+                "PAPERBOOK_SCAN_SELL",
+                "TICKET_SEARCH",
+                "TICKET_PRINT",
+                "PAPER_BOOK",
+              ])) && (
+              <Link
+                href="/admin/inventory"
+                className={`hidden min-h-[40px] items-center gap-1.5 rounded-xl border px-3 text-xs font-bold transition-colors sm:inline-flex ${
+                  activeTab === "inventory"
+                    ? "border-[#F5C65D] bg-[#286B50] text-white"
+                    : "border-emerald-300/45 bg-emerald-600/30 text-emerald-100 hover:bg-emerald-600/50"
+                }`}
+              >
+                <Grid3X3 className="h-4 w-4 text-[#F5C65D]" />
+                <span>৫০০ টিকিট গ্রিড</span>
+              </Link>
+            )}
+            {(isSuperAdmin(user) ||
               hasAnyPermission(user, ["NOTIFICATIONS_FINANCE", "NOTIFICATIONS_OPS"])) && (
               <NotificationBell />
             )}

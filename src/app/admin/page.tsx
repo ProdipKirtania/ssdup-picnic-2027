@@ -6,6 +6,7 @@ import {
   BookOpen,
   ClipboardList,
   Clock,
+  Grid3X3,
   History,
   Lock,
   QrCode,
@@ -23,6 +24,7 @@ import { getOrganizerLogoSrc } from "@/lib/assets";
 import { getRoleDashboardHeaderMeta } from "@/lib/auth/navigation";
 import {
   getRoleLabelBn,
+  hasAnyPermission,
   hasFinancialAccess,
   hasPermission,
   isSuperAdmin,
@@ -106,6 +108,22 @@ export default async function AdminDashboardPage() {
           </div>
 
           <div className="flex flex-wrap gap-2">
+            {(isSuperAdmin(user) ||
+              hasAnyPermission(user, [
+                "TICKET_INVENTORY_VIEW",
+                "PAPERBOOK_SCAN_SELL",
+                "TICKET_SEARCH",
+                "TICKET_PRINT",
+                "PAPER_BOOK",
+              ])) && (
+              <Link
+                href="/admin/inventory"
+                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[#286B50] px-4 text-xs font-bold text-white shadow-xs hover:bg-[#1E533E] sm:text-sm"
+              >
+                <Grid3X3 className="h-4 w-4 text-[#F5C65D]" />
+                <span>৫০০ টিকিট গ্রিড ও স্ক্যান</span>
+              </Link>
+            )}
             {(hasPermission(user, "ASSISTED_REGISTRATION") ||
               hasPermission(user, "REGISTRATION")) && (
               <Link
