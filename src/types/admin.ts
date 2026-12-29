@@ -1,4 +1,6 @@
 import type {
+  BookingStatus,
+  CanonicalRegistrationChannel,
   FoodPreference,
   ParticipantPhotoStatus,
   PaymentMethod,
@@ -168,6 +170,10 @@ export interface AdminPaymentRecord {
   rejection_reason?: string | null;
   verification_checklist?: PaymentVerificationChecklist | null;
   verification_history?: PaymentVerificationLogItem[];
+  payment_method_id?: string | null;
+  receiving_account_snapshot?: string;
+  receiving_holder_snapshot?: string;
+  overdue_flagged?: boolean;
   notes?: string | null;
   created_at: string;
 }
@@ -182,6 +188,11 @@ export interface AdminRegistrationRecord {
   primary_phone: string;
   primary_address: string;
   channel: RegistrationChannel;
+  canonical_channel?: CanonicalRegistrationChannel;
+  booking_status?: BookingStatus;
+  payment_deadline_at?: string | null;
+  expired_at?: string | null;
+  expiry_reason?: string;
   registration_status: RegistrationStatus;
   payment_status: PaymentStatus;
   total_amount: number;
@@ -459,17 +470,21 @@ export interface AdminDashboardSummary {
   food_breakdown: { non_veg: number; veg: number };
   tshirt_breakdown: Record<TShirtSize, number>;
   channel_breakdown: Record<RegistrationChannel, number>;
+  booking_breakdown?: Record<BookingStatus, number>;
   serial_pools: {
     online_booth: { total: number; used: number; available: number; voided: number };
     walk_in: { total: number; used: number; available: number; voided: number };
     paper_book: { total: number; used: number; available: number; voided: number };
   };
   financial_summary: {
+    total_booked_amount?: number;
     total_ticket_expected: number;
     total_ticket_collected: number;
     total_ticket_due: number;
+    total_expired_amount?: number;
     pending_verification_count: number;
     pending_verification_amount: number;
+    overdue_verification_count?: number;
     total_donations: number;
     total_donations_only?: number;
     total_sponsorship_committed?: number;
@@ -495,9 +510,12 @@ export interface FinanceAnalyticsData {
     category: string;
   };
   kpis: {
+    total_booked_amount?: number;
     total_ticket_expected: number;
     total_ticket_collected: number;
     total_ticket_due: number;
+    expired_booking_amount?: number;
+    refunded_amount?: number;
     bkash_collected: number;
     nagad_collected: number;
     cash_collected: number;
@@ -513,6 +531,7 @@ export interface FinanceAnalyticsData {
     total_pending_expenses_count: number;
     pending_payments_amount: number;
     pending_payments_count: number;
+    overdue_verification_count?: number;
     cash_in_hand: number;
     cash_awaiting_handover: number;
     mfs_bank_balance: number;

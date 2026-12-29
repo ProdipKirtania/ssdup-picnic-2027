@@ -1,9 +1,22 @@
+export type CanonicalRegistrationChannel =
+  | "ONLINE"
+  | "COMMITTEE_BOOTH"
+  | "PAPERBOOK";
+
 export type RegistrationChannel =
+  | CanonicalRegistrationChannel
   | "ONLINE_SELF"
   | "BOOTH_DIGITAL"
   | "WALK_IN"
   | "OFFLINE_BOOK"
   | "OFFLINE_PREPRINTED";
+
+export type BookingStatus =
+  | "BOOKED"
+  | "PENDING_VERIFICATION"
+  | "CONFIRMED"
+  | "EXPIRED"
+  | "CANCELLED";
 
 export type RegistrationStatus =
   | "DRAFT"
@@ -25,12 +38,30 @@ export type PaymentStatus =
 
 export type PaymentMethod =
   | "CASH"
+  | "BKASH"
   | "BKASH_PRA"
   | "NAGAD"
   | "ROCKET"
   | "BANK"
   | "OTHER"
   | "SPONSORED";
+
+export interface PaymentMethodMasterRecord {
+  id: string;
+  event_id: string;
+  code: string;
+  name_bn: string;
+  payment_type: "CASH" | "MFS" | "BANK" | "OTHER";
+  provider_name: string;
+  receiving_account_number: string;
+  account_holder_name: string;
+  account_type: string;
+  instructions_bn: string;
+  is_active: boolean;
+  display_order: number;
+  created_at: string;
+  updated_at: string;
+}
 
 export type FoodPreference = "আমিষ" | "নিরামিষ";
 
@@ -160,6 +191,7 @@ export interface RegistrationPaymentInput {
   payment_date?: string;
   payment_reference?: string;
   screenshot_url?: string | null;
+  payment_method_id?: string | null;
 }
 
 export interface BuildingOption {
@@ -210,6 +242,10 @@ export interface RegistrationResponse {
   building_id?: string | null;
   building_name_bn?: string;
   custom_building_name?: string;
+  channel?: RegistrationChannel;
+  booking_status?: BookingStatus;
+  payment_deadline_at?: string | null;
+  created_at?: string;
   registration_status: RegistrationStatus;
   payment_status: PaymentStatus;
   total_amount: number;
@@ -220,6 +256,10 @@ export interface RegistrationResponse {
 export interface LookupRegistrationResult {
   tracking_code: string;
   channel: RegistrationChannel;
+  booking_status?: BookingStatus;
+  payment_deadline_at?: string | null;
+  expired_at?: string | null;
+  expiry_reason?: string;
   total_members: number;
   total_amount: number;
   paid_amount: number;

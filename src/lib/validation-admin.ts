@@ -62,6 +62,9 @@ export const adminLoginSchema = z
 export const assistedRegistrationSchema = z
   .object({
     channel: z.enum([
+      "COMMITTEE_BOOTH",
+      "PAPERBOOK",
+      "ONLINE",
       "BOOTH_DIGITAL",
       "WALK_IN",
       "OFFLINE_BOOK",
@@ -133,6 +136,7 @@ export const assistedRegistrationSchema = z
     }
 
     const isDigital =
+      data.payment.method === "BKASH" ||
       data.payment.method === "BKASH_PRA" ||
       data.payment.method === "NAGAD" ||
       data.payment.method === "ROCKET" ||
@@ -583,4 +587,35 @@ export const changeOwnPasswordSchema = z.object({
     .string()
     .min(6, "নতুন পাসওয়ার্ড কমপক্ষে ৬ অক্ষরের হতে হবে")
     .max(100),
+});
+
+export const paymentMethodMasterCreateSchema = z.object({
+  code: z
+    .string()
+    .trim()
+    .min(2, "পেমেন্ট কোড দিন (যেমন: BKASH, NAGAD)")
+    .max(30)
+    .transform((v) => v.toUpperCase().replace(/[^A-Z0-9_]/g, "_")),
+  name_bn: z.string().trim().min(2, "পেমেন্ট মাধ্যমের নাম দিন").max(60),
+  payment_type: z.enum(["CASH", "MFS", "BANK", "OTHER"]),
+  provider_name: z.string().trim().min(2, "প্রদানকারীর নাম দিন").max(60),
+  receiving_account_number: z.string().trim().max(60).optional().default(""),
+  account_holder_name: z.string().trim().max(100).optional().default(""),
+  account_type: z.string().trim().max(40).optional().default(""),
+  instructions_bn: z.string().trim().max(500).optional().default(""),
+  is_active: z.boolean().optional().default(true),
+  display_order: z.number().int().min(1).max(100).optional().default(10),
+});
+
+export const paymentMethodMasterUpdateSchema = z.object({
+  id: z.string().trim().min(1),
+  name_bn: z.string().trim().min(2).max(60).optional(),
+  payment_type: z.enum(["CASH", "MFS", "BANK", "OTHER"]).optional(),
+  provider_name: z.string().trim().min(2).max(60).optional(),
+  receiving_account_number: z.string().trim().max(60).optional(),
+  account_holder_name: z.string().trim().max(100).optional(),
+  account_type: z.string().trim().max(40).optional(),
+  instructions_bn: z.string().trim().max(500).optional(),
+  is_active: z.boolean().optional(),
+  display_order: z.number().int().min(1).max(100).optional(),
 });

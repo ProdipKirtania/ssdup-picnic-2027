@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import {
   CheckCircle2,
@@ -12,7 +12,9 @@ import {
 import { BuildingSelect } from "@/components/BuildingSelect";
 import {
   formatBdt,
+  formatDhakaDateTimeBn,
   formatSerialBn,
+  getBookingStatusLabelBn,
   normalizeBdPhone,
   normalizeDigits,
   toBengaliDigits,
@@ -24,6 +26,7 @@ import type {
   FeeTier,
   FoodPreference,
   PaymentMethod,
+  PaymentMethodMasterRecord,
   TShirtSize,
 } from "@/types/picnic";
 
@@ -64,18 +67,24 @@ export function AssistedRegistrationForm({
   buildings?: BuildingOption[];
   canPaperBook: boolean;
   canEnterPayment?: boolean;
-  initialChannel?: "BOOTH_DIGITAL" | "WALK_IN" | "OFFLINE_BOOK" | "OFFLINE_PREPRINTED";
+  initialChannel?: "COMMITTEE_BOOTH" | "PAPERBOOK" | "BOOTH_DIGITAL" | "WALK_IN" | "OFFLINE_BOOK" | "OFFLINE_PREPRINTED";
 }) {
   const [selectedBuildingId, setSelectedBuildingId] = useState("");
   const [customBuildingName, setCustomBuildingName] = useState("");
-  const [channel, setChannel] = useState<
-    "BOOTH_DIGITAL" | "WALK_IN" | "OFFLINE_BOOK" | "OFFLINE_PREPRINTED"
-  >(
-    initialChannel === "OFFLINE_BOOK" && !canPaperBook
-      ? "BOOTH_DIGITAL"
-      : initialChannel
+  const normalizedInitialChannel: "COMMITTEE_BOOTH" | "PAPERBOOK" =
+    initialChannel === "PAPERBOOK" ||
+    initialChannel === "OFFLINE_BOOK" ||
+    initialChannel === "OFFLINE_PREPRINTED"
+      ? "PAPERBOOK"
+      : "COMMITTEE_BOOTH";
+  const [channel, setChannel] = useState<"COMMITTEE_BOOTH" | "PAPERBOOK">(
+    normalizedInitialChannel === "PAPERBOOK" && !canPaperBook
+      ? "COMMITTEE_BOOTH"
+      : normalizedInitialChannel
   );
   const [members, setMembers] = useState<AssistedMemberDraft[]>([createDraft()]);
+  const [masterMethods, setMasterMethods] = useState<PaymentMethodMasterRecord[]>([]);
+  const [bookWithoutPayment, setBookWithoutPayment] = useState(false);
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>("CASH");
   const [amountInput, setAmountInput] = useState("");
   const [amountTouched, setAmountTouched] = useState(false);
@@ -87,6 +96,19 @@ export function AssistedRegistrationForm({
   const [error, setError] = useState<string | null>(null);
   const [created, setCreated] = useState<AdminRegistrationRecord | null>(null);
 
+  useEffect(() => {
+    fetch("/api/v1/payment-methods")
+      .then((r) => r.json())
+      .then((d) => {
+        setMasterMethods(
+          ((d?.payment_methods || []) as PaymentMethodMasterRecord[]).filter(
+            (m) => m.is_active
+          )
+        );
+      })
+      .catch(() => null);
+  }, []);
+
   const totalFee = useMemo(
     () =>
       calculateFamilyTotal(
@@ -96,7 +118,7 @@ export function AssistedRegistrationForm({
     [members, feeTiers]
   );
 
-  const effectiveAmount = !canEnterPayment
+  const effectiveAmount = !canEnterPayment || bookWithoutPayment
     ? "0"
     : amountTouched
       ? amountInput
@@ -139,14 +161,15 @@ export function AssistedRegistrationForm({
             );
 
       const preferredSeqs =
-        channel === "OFFLINE_PREPRINTED" || channel === "OFFLINE_BOOK"
+        channel === "PAPERBOOK"
           ? members
-              .map((m) =>
-                Number.parseInt(
-                  normalizeDigits(m.paper_serial).replace(/[^0-9]/g, "") || "0",
-                  10
-                )
-              )
+              .map((m) => {
+                const cleaned = normalizeDigits(m.paper_serial)
+                  .trim()
+                  .toUpperCase()
+                  .replace(/^SSDUP-?/i, "");
+                return Number.parseInt(cleaned.replace(/[^0-9]/g, "") || "0", 10);
+              })
               .filter((n) => n > 0)
           : undefined;
 
@@ -211,14 +234,24 @@ export function AssistedRegistrationForm({
           </h2>
         </div>
         <p className="mt-2 text-sm text-slate-700">
-          ট্র্যাকিং কোড:{" "}
-          <strong className="font-mono text-[#1E3A8A]">
+          Booking ID:{" "}
+          <strong className="font-mono text-[#286B50]">
             {created.tracking_code}
+          </strong>{" "}
+          • অবস্থা:{" "}
+          <strong>
+            {getBookingStatusLabelBn(created.booking_status)}
           </strong>{" "}
           • মোট ফি: {formatBdt(created.total_amount, true)} • জমা:{" "}
           {formatBdt(created.paid_amount)} • বকেয়া:{" "}
           {formatBdt(created.due_amount)}
         </p>
+        {created.payment_deadline_at && created.due_amount > 0 && (
+          <p className="mt-1 text-xs font-bold text-amber-800">
+            ৪৮ ঘণ্টা পেমেন্টের শেষ সময়:{" "}
+            {formatDhakaDateTimeBn(created.payment_deadline_at)}
+          </p>
+        )}
         <div className="mt-3 space-y-1.5">
           {created.participants.map((p) => (
             <div
@@ -266,45 +299,40 @@ export function AssistedRegistrationForm({
         </div>
       )}
 
-      {/* Channel Selector */}
-      <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-        <p className="mb-2 text-sm font-bold text-[#1E3A8A]">
-          বিক্রয় চ্যানেল নির্বাচন করুন (ইউনিফাইড ৫০০ টিকিট পুল: SSDUP-0001–0500)
+      {/* Channel Selector (Unified Options: A = Committee Booth E-Ticket, B = Paperbook / QR Sticker) */}
+      <div className="rounded-2xl border border-[#286B50]/20 bg-white p-4 shadow-sm">
+        <p className="mb-2 text-sm font-bold text-[#286B50]">
+          নিবন্ধন ও টিকিট চ্যানেল (সেন্ট্রাল ৫০০ টিকিট পুল: SSDUP-0001–0500)
         </p>
-        <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
           <button
             type="button"
-            onClick={() => setChannel("BOOTH_DIGITAL")}
-            className={`min-h-[48px] rounded-xl border px-3 text-xs font-bold sm:text-sm ${
-              channel === "BOOTH_DIGITAL"
+            onClick={() => setChannel("COMMITTEE_BOOTH")}
+            className={`flex min-h-[56px] flex-col items-start justify-center rounded-xl border-2 px-3.5 py-2 text-left text-xs font-bold sm:text-sm ${
+              channel === "COMMITTEE_BOOTH"
                 ? "border-[#286B50] bg-[#286B50] text-white"
-                : "border-slate-300 bg-[#FFFDF7] text-slate-800"
+                : "border-slate-200 bg-[#FFF8E9]/50 text-[#26352D]"
             }`}
           >
-            ডিজিটাল বুথ (একক ৫০০ পুল)
-          </button>
-          <button
-            type="button"
-            onClick={() => setChannel("WALK_IN")}
-            className={`min-h-[48px] rounded-xl border px-3 text-xs font-bold sm:text-sm ${
-              channel === "WALK_IN"
-                ? "border-[#286B50] bg-[#286B50] text-white"
-                : "border-slate-300 bg-[#FFFDF7] text-slate-800"
-            }`}
-          >
-            ইভেন্ট-ডে ওয়াক-ইন
+            <span>অপশন ক: ডিজিটাল বুথ নিবন্ধন (E-Ticket)</span>
+            <span className={`text-[11px] font-normal ${channel === "COMMITTEE_BOOTH" ? "text-[#DFF0E3]" : "text-slate-600"}`}>
+              সেন্ট্রাল পুল থেকে স্বয়ংক্রিয় Ticket ID ও QR বরাদ্দ
+            </span>
           </button>
           {canPaperBook && (
             <button
               type="button"
-              onClick={() => setChannel("OFFLINE_PREPRINTED")}
-              className={`min-h-[48px] rounded-xl border px-3 text-xs font-bold sm:text-sm ${
-                channel === "OFFLINE_PREPRINTED" || channel === "OFFLINE_BOOK"
+              onClick={() => setChannel("PAPERBOOK")}
+              className={`flex min-h-[56px] flex-col items-start justify-center rounded-xl border-2 px-3.5 py-2 text-left text-xs font-bold sm:text-sm ${
+                channel === "PAPERBOOK"
                   ? "border-[#286B50] bg-[#286B50] text-white"
-                  : "border-slate-300 bg-[#FFFDF7] text-slate-800"
+                  : "border-slate-200 bg-[#FFF8E9]/50 text-[#26352D]"
               }`}
             >
-              অফলাইন প্রি-প্রিন্টেড টিকিট (SSDUP-0001..0500)
+              <span>অপশন খ: পেপার বুক / QR স্টিকার টিকিট</span>
+              <span className={`text-[11px] font-normal ${channel === "PAPERBOOK" ? "text-[#DFF0E3]" : "text-slate-600"}`}>
+                ফিজিক্যাল QR স্টিকার / Ticket ID (SSDUP-0001..0500) যুক্ত করুন
+              </span>
             </button>
           )}
         </div>
@@ -334,20 +362,20 @@ export function AssistedRegistrationForm({
             )}
           </div>
 
-          {(channel === "OFFLINE_PREPRINTED" || channel === "OFFLINE_BOOK") && (
+          {channel === "PAPERBOOK" && (
             <div>
               <label className="mb-1 block text-xs font-bold text-[#286B50]">
-                নির্দিষ্ট টিকিট নম্বর (১–৫০০, ঐচ্ছিক — খালি রাখলে স্বয়ংক্রিয়ভাবে বরাদ্দ হবে)
+                প্রি-প্রিন্টেড Ticket ID / QR স্টিকার নম্বর (১–৫০০, যেমন: SSDUP-0015 বা 15) *
               </label>
               <input
                 type="text"
-                inputMode="numeric"
+                required
                 value={m.paper_serial}
                 onChange={(e) =>
                   updateMember(idx, { paper_serial: e.target.value })
                 }
-                placeholder="যেমন: 15 (অর্থ SSDUP-0015)"
-                className="min-h-[44px] w-full rounded-xl border border-amber-400 bg-amber-50/40 px-3 text-base font-bold"
+                placeholder="SSDUP-0015 অথবা 15"
+                className="min-h-[44px] w-full rounded-xl border border-amber-400 bg-amber-50/40 px-3 font-mono text-base font-bold uppercase"
               />
             </div>
           )}
@@ -467,48 +495,84 @@ export function AssistedRegistrationForm({
         </div>
 
         {totalFee > 0 && canEnterPayment && (
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-            <select
-              value={paymentMethod}
-              onChange={(e) => setPaymentMethod(e.target.value as PaymentMethod)}
-              className="min-h-[44px] rounded-xl border border-slate-300 bg-white px-3 text-base"
-            >
-              <option value="CASH">নগদ (Cash — তাৎক্ষণিক লেজার)</option>
-              <option value="BKASH_PRA">বিকাশ (PRA)</option>
-              <option value="NAGAD">নগদ (মোবাইল ব্যাংকিং)</option>
-              <option value="ROCKET">রকেট</option>
-              <option value="BANK">ব্যাংক</option>
-              <option value="SPONSORED">স্পন্সরড</option>
-            </select>
-
-            <input
-              type="text"
-              inputMode="numeric"
-              value={effectiveAmount}
-              onChange={(e) => {
-                setAmountTouched(true);
-                setAmountInput(e.target.value);
-              }}
-              placeholder="জমা টাকার পরিমাণ (০ হলে বাকি)"
-              className="min-h-[44px] rounded-xl border border-slate-300 px-3 text-base"
-            />
-
-            {paymentMethod !== "CASH" && paymentMethod !== "SPONSORED" ? (
+          <div className="space-y-3">
+            <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-amber-300 bg-[#FFF8E9] px-3 py-2 text-xs font-bold text-amber-950">
               <input
-                type="text"
-                value={trxId}
-                onChange={(e) => setTrxId(e.target.value)}
-                placeholder="TrxID *"
-                className="min-h-[44px] rounded-xl border border-slate-300 px-3 font-mono text-base uppercase"
+                type="checkbox"
+                checked={bookWithoutPayment}
+                onChange={(e) => setBookWithoutPayment(e.target.checked)}
+                className="h-4 w-4 accent-[#286B50]"
               />
-            ) : (
-              <input
-                type="text"
-                value={notes}
-                onChange={(e) => setNotes(e.target.value)}
-                placeholder="মন্তব্য (ঐচ্ছিক)"
-                className="min-h-[44px] rounded-xl border border-slate-300 px-3 text-base"
-              />
+              <span>পেমেন্ট ছাড়া বুকিং করুন (Book Without Payment — ৪৮ ঘণ্টার জন্য সংরক্ষিত থাকবে)</span>
+            </label>
+
+            {!bookWithoutPayment && (
+              <div className="space-y-2">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                  <select
+                    value={paymentMethod}
+                    onChange={(e) => setPaymentMethod(e.target.value as PaymentMethod)}
+                    className="min-h-[44px] rounded-xl border border-slate-300 bg-white px-3 text-base"
+                  >
+                    {(masterMethods.length > 0
+                      ? masterMethods
+                      : [
+                          { code: "CASH", name_bn: "ক্যাশ (Cash)" },
+                          { code: "BKASH", name_bn: "বিকাশ (bKash — 01728837907)" },
+                        ]
+                    ).map((pm) => (
+                      <option key={pm.code} value={pm.code}>
+                        {pm.name_bn}
+                        {"receiving_account_number" in pm && pm.receiving_account_number
+                          ? ` (${pm.receiving_account_number})`
+                          : ""}
+                      </option>
+                    ))}
+                  </select>
+
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    value={effectiveAmount}
+                    onChange={(e) => {
+                      setAmountTouched(true);
+                      setAmountInput(e.target.value);
+                    }}
+                    placeholder="জমা টাকার পরিমাণ"
+                    className="min-h-[44px] rounded-xl border border-slate-300 px-3 text-base"
+                  />
+
+                  {paymentMethod !== "CASH" && paymentMethod !== "SPONSORED" ? (
+                    <input
+                      type="text"
+                      required
+                      value={trxId}
+                      onChange={(e) => setTrxId(e.target.value)}
+                      placeholder="TrxID *"
+                      className="min-h-[44px] rounded-xl border border-slate-300 px-3 font-mono text-base uppercase"
+                    />
+                  ) : (
+                    <input
+                      type="text"
+                      value={notes}
+                      onChange={(e) => setNotes(e.target.value)}
+                      placeholder="মন্তব্য (ঐচ্ছিক)"
+                      className="min-h-[44px] rounded-xl border border-slate-300 px-3 text-base"
+                    />
+                  )}
+                </div>
+
+                {paymentMethod !== "CASH" && paymentMethod !== "SPONSORED" && (
+                  <input
+                    type="tel"
+                    required
+                    value={senderPhone}
+                    onChange={(e) => setSenderPhone(e.target.value)}
+                    placeholder="প্রেরকের মোবাইল নম্বর (017XXXXXXXX) *"
+                    className="min-h-[44px] w-full rounded-xl border border-slate-300 px-3 text-base sm:w-1/2"
+                  />
+                )}
+              </div>
             )}
           </div>
         )}

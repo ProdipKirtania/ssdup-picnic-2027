@@ -24,10 +24,11 @@ export const DEFAULT_EVENT: PublicEventInfo = {
 export const DEFAULT_SETTINGS: PublicEventSettings = {
   hero_subtitle_bn: "পরিবার ও প্রিয়জনদের সাথে আনন্দঘন এক দিনের মিলনমেলা",
   hero_cover_url: "/images/apon-bhubon/hero-cover.jpg",
-  bkash_pra_number: process.env.NEXT_PUBLIC_BKASH_PRA_NUMBER || "01700-000000",
-  nagad_number: "01800-000000",
+  bkash_pra_number: "01728837907",
+  nagad_number: null,
   rocket_number: null,
   age_boundaries_approved: true,
+  reservation_ttl_minutes: 2880,
   helpline_contacts: [
     {
       name_bn: "নিবন্ধন ও সাধারণ সহায়তা",

@@ -1,9 +1,11 @@
 import {
   checkMockDuplicatePhone,
   getMockPublicEventSummary,
+  listMockPaymentMethods,
   lookupMockRegistrations,
   lookupMockRegistrationStatus,
   registerMockFamily,
+  submitMockPayLaterPayment,
 } from "@/lib/mock/store";
 import { syncUnassignedSlotQrTokens } from "@/lib/services/ticket-service";
 import {
@@ -13,6 +15,7 @@ import {
 import { getSupabaseServerClient } from "@/lib/supabase/server";
 import type {
   LookupRegistrationResult,
+  PaymentMethodMasterRecord,
   PaymentStatus,
   PublicEventSummary,
   RegistrationChannel,
@@ -293,4 +296,110 @@ export async function lookupRegistrationStatus(
   }
 
   return (data as LookupRegistrationResult | null) ?? null;
+}
+
+export async function getPublicPaymentMethods(): Promise<PaymentMethodMasterRecord[]> {
+  const supabase = getSupabaseServerClient();
+  if (!supabase) {
+    return listMockPaymentMethods(false);
+  }
+  const eventId = await getActiveEventIdFromSupabase(supabase);
+  const { data, error } = await supabase
+    .from("payment_methods")
+    .select("*")
+    .eq("event_id", eventId)
+    .eq("is_active", true)
+    .order("display_order", { ascending: true });
+  if (error) throw error;
+  return (data || []) as PaymentMethodMasterRecord[];
+}
+
+export async function submitPayLaterPayment(
+  input: Parameters<typeof submitMockPayLaterPayment>[0]
+) {
+  const supabase = getSupabaseServerClient();
+  if (!supabase) {
+    return submitMockPayLaterPayment(input);
+  }
+  // In Supabase mode, reuse transactional validation against active event bookings
+  const eventId = await getActiveEventIdFromSupabase(supabase);
+  await supabase.rpc("sweep_expired_ticket_reservations", { p_event_id: eventId });
+
+  const cleanRef = input.booking_ref.trim().toUpperCase();
+  const { data: fam } = await supabase
+    .from("families")
+    .select("id, tracking_code, primary_phone")
+    .eq("event_id", eventId)
+    .ilike("tracking_code", cleanRef)
+    .eq("primary_phone", input.mobile)
+    .maybeSingle();
+
+  if (!fam) {
+    throw new Error("BOOKING_NOT_FOUND");
+  }
+
+  const { data: reg } = await supabase
+    .from("registrations")
+    .select("*")
+    .eq("family_id", fam.id)
+    .single();
+
+  if (!reg || reg.booking_status === "EXPIRED") {
+    throw new Error("BOOKING_EXPIRED");
+  }
+  if (reg.booking_status === "CONFIRMED" || reg.due_amount <= 0) {
+    throw new Error("ALREADY_CONFIRMED");
+  }
+
+  const providerCode =
+    input.method === "BKASH_PRA" ? "BKASH" : input.method;
+  const { data: pm } = await supabase
+    .from("payment_methods")
+    .select("*")
+    .eq("event_id", eventId)
+    .eq("code", providerCode)
+    .eq("is_active", true)
+    .maybeSingle();
+
+  if (!pm || !pm.receiving_account_number) {
+    throw new Error("PAYMENT_METHOD_INACTIVE");
+  }
+
+  const { error: payErr } = await supabase.from("payments").insert({
+    event_id: eventId,
+    registration_id: reg.id,
+    family_id: fam.id,
+    method: providerCode,
+    amount: input.amount,
+    sender_phone: input.sender_phone,
+    trx_id: input.trx_id.trim().toUpperCase(),
+    payment_date: input.payment_date || new Date().toISOString().slice(0, 10),
+    payment_reference: input.payment_reference || "",
+    screenshot_url: input.screenshot_url || null,
+    submitted_by_name: input.mobile,
+    status: "PENDING_VERIFICATION",
+    payment_method_id: pm.id,
+    receiving_account_snapshot: pm.receiving_account_number,
+    receiving_holder_snapshot: pm.account_holder_name,
+  });
+
+  if (payErr) throw payErr;
+
+  await supabase
+    .from("registrations")
+    .update({
+      booking_status: "PENDING_VERIFICATION",
+      payment_status: reg.paid_amount > 0 ? "PARTIAL" : "PENDING_VERIFICATION",
+      updated_at: new Date().toISOString(),
+    })
+    .eq("id", reg.id);
+
+  return {
+    tracking_code: fam.tracking_code,
+    booking_status: "PENDING_VERIFICATION" as const,
+    payment_status: "PENDING_VERIFICATION" as const,
+    ticket_codes: [],
+    message_bn:
+      "আপনার পেমেন্টের তথ্য জমা হয়েছে। কোষাধ্যক্ষের যাচাই সম্পন্ন হলে পেমেন্ট নিশ্চিত হবে।",
+  };
 }

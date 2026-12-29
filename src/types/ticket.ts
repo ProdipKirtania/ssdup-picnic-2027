@@ -102,6 +102,11 @@ export interface PublicDigitalTicketData {
   food_preference?: FoodPreference;
   tshirt_size?: TShirtSize;
   channel?: RegistrationChannel;
+  canonical_channel?: string;
+  booking_status?: string;
+  payment_deadline_at?: string | null;
+  expired_at?: string | null;
+  expiry_reason?: string;
   registration_status?: RegistrationStatus;
   payment_status?: PaymentStatus;
   due_amount?: number;

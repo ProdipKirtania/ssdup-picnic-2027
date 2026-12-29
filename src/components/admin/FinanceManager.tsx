@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
+  CreditCard,
   Award,
   BarChart3,
   CheckCircle2,
@@ -29,6 +30,7 @@ import {
   ConsolidatedIncomeTab,
   FinancialSettingsTab,
 } from "@/components/admin/finance/IncomeSettingsTabs";
+import { PaymentMethodMasterTab } from "@/components/admin/finance/PaymentMethodMasterTab";
 import { SponsorshipsTab } from "@/components/admin/finance/SponsorshipsTab";
 import {
   formatBdt,
@@ -107,6 +109,7 @@ type FinanceTab =
   | "expenses"
   | "income"
   | "summary"
+  | "payment-methods"
   | "settings";
 
 export function FinanceManager({
@@ -130,7 +133,7 @@ export function FinanceManager({
     ...(canExpenses ? (["expenses"] as const) : []),
     ...(canFinanceDashboard || canDonations ? (["income"] as const) : []),
     ...(canFinanceDashboard ? (["summary"] as const) : []),
-    ...(allowSettingsTab ? (["settings"] as const) : []),
+    ...(allowSettingsTab ? (["payment-methods", "settings"] as const) : []),
   ];
   const [tab, setTab] = useState<FinanceTab>(availableTabs[0] || "verify");
   const [loading, setLoading] = useState(true);
@@ -450,7 +453,16 @@ export function FinanceManager({
     const q = payQuery.trim().toLowerCase();
     return payments.filter((pm) => {
       if (payStatusFilter !== "ALL" && pm.status !== payStatusFilter) return false;
-      if (payMethodFilter !== "ALL" && pm.method !== payMethodFilter) return false;
+      if (payMethodFilter !== "ALL") {
+        if (
+          payMethodFilter === "BKASH" ||
+          payMethodFilter === "BKASH_PRA"
+        ) {
+          if (pm.method !== "BKASH" && pm.method !== "BKASH_PRA") return false;
+        } else if (pm.method !== payMethodFilter) {
+          return false;
+        }
+      }
       const d = pm.payment_date || pm.created_at.slice(0, 10);
       if (payDateFrom && d < payDateFrom) return false;
       if (payDateTo && d > payDateTo) return false;
@@ -691,6 +703,12 @@ export function FinanceManager({
               visible: canFinanceDashboard,
             },
             {
+              key: "payment-methods" as const,
+              label: "পেমেন্ট মাধ্যম",
+              icon: CreditCard,
+              visible: allowSettingsTab,
+            },
+            {
               key: "settings" as const,
               label: "আর্থিক সেটিংস",
               icon: Sliders,
@@ -785,9 +803,9 @@ export function FinanceManager({
                 className="min-h-[44px] rounded-xl border border-slate-300 bg-white px-3 text-sm"
               >
                 <option value="ALL">সব মাধ্যম (Method)</option>
-                <option value="BKASH_PRA">বিকাশ (bKash)</option>
+                <option value="BKASH">বিকাশ (bKash)</option>
                 <option value="NAGAD">নগদ (Nagad)</option>
-                <option value="CASH">নগদ (Cash)</option>
+                <option value="CASH">ক্যাশ (Cash)</option>
                 <option value="ROCKET">রকেট</option>
                 <option value="BANK">ব্যাংক</option>
               </select>
@@ -1968,7 +1986,12 @@ export function FinanceManager({
         </div>
       )}
 
-      {/* TAB 7: FINANCIAL SETTINGS & EXPENSE CATEGORIES */}
+      {/* TAB 7: PAYMENT METHOD MASTER DATA */}
+      {tab === "payment-methods" && allowSettingsTab && (
+        <PaymentMethodMasterTab isSuperAdmin={isSuperAdmin} />
+      )}
+
+      {/* TAB 8: FINANCIAL SETTINGS & EXPENSE CATEGORIES */}
       {tab === "settings" && allowSettingsTab && financialSettings && (
         <FinancialSettingsTab
           settings={financialSettings}

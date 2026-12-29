@@ -34,6 +34,8 @@ import {
 import { RegistrationStepper } from "@/components/register/RegistrationStepper";
 import {
   formatBdt,
+  formatDhakaDateTimeBn,
+  getBookingStatusLabelBn,
   getPaymentStatusLabelBn,
   getRegistrationStatusLabelBn,
   isValidBdPhone,
@@ -48,6 +50,7 @@ import type {
   BuildingOption,
   FeeTier,
   PaymentMethod,
+  PaymentMethodMasterRecord,
   PublicEventSettings,
   RegistrationResponse,
 } from "@/types/picnic";
@@ -69,6 +72,7 @@ interface RegistrationFormProps {
   settings: PublicEventSettings;
   feeTiers: FeeTier[];
   buildings?: BuildingOption[];
+  paymentMethods?: PaymentMethodMasterRecord[];
 }
 
 const DRAFT_STORAGE_KEY = "ssdup_picnic_reg_draft_v2";
@@ -113,6 +117,7 @@ export function RegistrationForm({
   settings,
   feeTiers,
   buildings = [],
+  paymentMethods = [],
 }: RegistrationFormProps) {
   // Wizard navigation state
   const [wizardStep, setWizardStep] = useState<WizardStep>(1);
@@ -139,8 +144,56 @@ export function RegistrationForm({
   ]);
   const [expandedMemberIndex, setExpandedMemberIndex] = useState<number>(0);
 
+  const activePaymentMethods = useMemo<PaymentMethodMasterRecord[]>(() => {
+    if (paymentMethods.length > 0) {
+      return paymentMethods.filter((pm) => pm.is_active);
+    }
+    return [
+      {
+        id: "pm-bkash",
+        event_id: "",
+        code: "BKASH",
+        name_bn: "বিকাশ",
+        payment_type: "MFS",
+        provider_name: "bKash",
+        receiving_account_number: settings.bkash_pra_number || "01728837907",
+        account_holder_name: "জনি পাল, কোষাধ্যক্ষ",
+        account_type: "Personal",
+        instructions_bn:
+          "উপরের নম্বরে বিকাশের মাধ্যমে টাকা পাঠানোর পর Transaction ID (TrxID) অবশ্যই প্রদান করুন। TrxID ছাড়া বিকাশ পেমেন্ট জমা দেওয়া যাবে না।",
+        is_active: true,
+        display_order: 2,
+        created_at: "",
+        updated_at: "",
+      },
+      {
+        id: "pm-cash",
+        event_id: "",
+        code: "CASH",
+        name_bn: "ক্যাশ",
+        payment_type: "CASH",
+        provider_name: "Cash Collection",
+        receiving_account_number: "",
+        account_holder_name: "",
+        account_type: "",
+        instructions_bn:
+          "অনুমোদিত কমিটি বুথ অথবা কোষাধ্যক্ষের কাছে নগদ পরিশোধ করুন।",
+        is_active: true,
+        display_order: 1,
+        created_at: "",
+        updated_at: "",
+      },
+    ];
+  }, [paymentMethods, settings.bkash_pra_number]);
+
+  const firstDigitalCode =
+    (activePaymentMethods.find((m) => m.payment_type !== "CASH")?.code as
+      | PaymentMethod
+      | undefined) || "CASH";
+
   // Step 4: Payment & Review
-  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>("BKASH_PRA");
+  const [paymentMethod, setPaymentMethod] =
+    useState<PaymentMethod>(firstDigitalCode);
   const [senderPhone, setSenderPhone] = useState("");
   const [trxId, setTrxId] = useState("");
   const [paymentDate, setPaymentDate] = useState(() =>
@@ -564,11 +617,7 @@ export function RegistrationForm({
   function validateStep4(): boolean {
     const errors: Record<string, string> = {};
     const isDigital =
-      totalFee > 0 &&
-      (paymentMethod === "BKASH_PRA" ||
-        paymentMethod === "NAGAD" ||
-        paymentMethod === "ROCKET" ||
-        paymentMethod === "BANK");
+      totalFee > 0 && paymentMethod !== "CASH" && paymentMethod !== "SPONSORED";
 
     if (isDigital) {
       if (!isValidBdPhone(senderPhone)) {
@@ -720,11 +769,22 @@ export function RegistrationForm({
     }
   }
 
-  async function handleCopyBkash() {
+  const selectedPaymentMaster = useMemo(
+    () =>
+      activePaymentMethods.find((m) => {
+        const pmCode = m.code.toUpperCase();
+        const curCode = paymentMethod.toUpperCase();
+        return (
+          pmCode === curCode ||
+          (curCode === "BKASH_PRA" && pmCode === "BKASH")
+        );
+      }) || null,
+    [activePaymentMethods, paymentMethod]
+  );
+
+  async function handleCopyAccount(acct: string) {
     try {
-      await navigator.clipboard.writeText(
-        settings.bkash_pra_number.replace(/[^0-9]/g, "")
-      );
+      await navigator.clipboard.writeText(acct.replace(/[^0-9]/g, ""));
       setCopiedBkash(true);
       setTimeout(() => setCopiedBkash(false), 2000);
     } catch {
@@ -818,11 +878,33 @@ export function RegistrationForm({
                 ? confirmation.participants.length === 1
                   ? "নিবন্ধন ও টিকিট বরাদ্দ সম্পন্ন হয়েছে!"
                   : "পরিবার নিবন্ধন ও টিকিট বরাদ্দ সম্পন্ন হয়েছে!"
-                : "নিবন্ধন জমা হয়েছে — টিকিট বরাদ্দ অপেক্ষমাণ (Ticket Assignment Pending)"}
+                : confirmation.payment_status === "PENDING_VERIFICATION"
+                  ? "পেমেন্টের তথ্য জমা হয়েছে — যাচাই অপেক্ষমাণ"
+                  : "টিকিট বুক করা হয়েছে (৪৮ ঘণ্টার মধ্যে পেমেন্ট সম্পন্ন করুন)"}
             </h2>
             <p className="mt-1 text-sm text-slate-600">
               {eventTitle} • {eventDate}
             </p>
+
+            {!isPaidOrFree && (
+              <div className="mt-3 w-full rounded-xl border border-amber-300 bg-[#FFF8E9] px-4 py-3 text-xs font-semibold text-amber-950 sm:text-sm">
+                {confirmation.payment_status === "PENDING_VERIFICATION" ? (
+                  <p>
+                    আপনার পেমেন্টের তথ্য জমা হয়েছে। কোষাধ্যক্ষের যাচাই সম্পন্ন হলে পেমেন্ট নিশ্চিত হবে।
+                  </p>
+                ) : (
+                  <p>
+                    আপনার টিকিট বুক করা হয়েছে। বুকিং নিশ্চিত রাখতে আগামী ৪৮ ঘণ্টার মধ্যে পেমেন্ট সম্পন্ন করুন।
+                  </p>
+                )}
+                {confirmation.payment_deadline_at && (
+                  <p className="mt-1 font-bold text-[#286B50]">
+                    পেমেন্টের শেষ সময়:{" "}
+                    {formatDhakaDateTimeBn(confirmation.payment_deadline_at)}
+                  </p>
+                )}
+              </div>
+            )}
 
             {isConfirmedAssigned ? (
               <div className="mt-5 w-full rounded-2xl border-2 border-[#286B50]/35 bg-[#DFF0E3]/55 p-4">
@@ -883,6 +965,13 @@ export function RegistrationForm({
                   আবাসিক/ভবন: {confirmation.building_name_bn}
                 </span>
               )}
+              <span className="rounded-full bg-slate-100 px-3.5 py-1.5 text-xs font-bold text-slate-800">
+                বুকিং অবস্থা:{" "}
+                {getBookingStatusLabelBn(
+                  confirmation.booking_status ||
+                    (isConfirmedAssigned ? "CONFIRMED" : "BOOKED")
+                )}
+              </span>
               <span className="rounded-full bg-slate-100 px-3.5 py-1.5 text-xs font-bold text-slate-800">
                 নিবন্ধন অবস্থা:{" "}
                 {getRegistrationStatusLabelBn(confirmation.registration_status)}
@@ -1690,79 +1779,86 @@ export function RegistrationForm({
               </div>
             ) : (
               <div className="mt-4 space-y-4">
-                <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-                  {(
-                    [
-                      { code: "BKASH_PRA", label: "বিকাশ (PRA)" },
-                      { code: "NAGAD", label: "নগদ" },
-                      { code: "ROCKET", label: "রকেট" },
-                      { code: "CASH", label: "পরে বুথে নগদ" },
-                    ] as const
-                  ).map((m) => {
-                    const active = paymentMethod === m.code;
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                  {activePaymentMethods.map((pm) => {
+                    const pmCode = pm.code as PaymentMethod;
+                    const active =
+                      paymentMethod === pmCode ||
+                      (paymentMethod === "BKASH_PRA" && pmCode === "BKASH");
                     return (
                       <button
-                        key={m.code}
+                        key={pm.id}
                         type="button"
-                        onClick={() => setPaymentMethod(m.code)}
+                        onClick={() => setPaymentMethod(pmCode)}
                         aria-pressed={active}
-                        className={`min-h-[46px] rounded-xl border px-3 text-xs font-bold transition sm:text-sm ${
+                        className={`min-h-[48px] rounded-xl border px-3 py-2 text-xs font-bold transition sm:text-sm ${
                           active
                             ? "border-[#286B50] bg-[#286B50] text-white"
                             : "border-slate-300 bg-[#FFF8E9]/50 text-[#26352D] hover:border-[#286B50]"
                         }`}
                       >
-                        {m.label}
+                        {pmCode === "CASH" ? "পরে পরিশোধ / বুথে ক্যাশ (৪৮ ঘণ্টা)" : pm.name_bn}
                       </button>
                     );
                   })}
                 </div>
 
-                {paymentMethod === "BKASH_PRA" && (
-                  <div className="rounded-xl border border-pink-200 bg-pink-50/70 p-3.5">
-                    <p className="text-xs font-bold text-pink-900">
-                      কমিটির বিকাশ PRA নম্বর (Send Money / Payment):
+                {selectedPaymentMaster && selectedPaymentMaster.payment_type === "MFS" && (
+                  <div className="rounded-xl border border-[#286B50]/25 bg-[#DFF0E3]/40 p-4">
+                    <p className="text-xs font-bold text-[#286B50]">
+                      {selectedPaymentMaster.name_bn} পেমেন্ট নির্দেশনা
+                      {selectedPaymentMaster.account_type
+                        ? ` (${selectedPaymentMaster.account_type})`
+                        : ""}
+                      :
                     </p>
                     <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
-                      <span className="font-mono text-lg font-bold text-pink-800">
-                        {settings.bkash_pra_number}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={handleCopyBkash}
-                        className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl border border-pink-300 bg-white px-3.5 text-xs font-bold text-pink-800 hover:bg-pink-100"
-                      >
-                        {copiedBkash ? (
-                          <>
-                            <Check className="h-4 w-4 text-[#286B50]" />
-                            <span>কপি হয়েছে</span>
-                          </>
-                        ) : (
-                          <>
-                            <Copy className="h-4 w-4" />
-                            <span>নম্বর কপি করুন</span>
-                          </>
+                      <div>
+                        <p className="text-xs text-slate-600">প্রাপক নম্বর:</p>
+                        <p className="font-mono text-lg font-extrabold text-[#286B50]">
+                          {selectedPaymentMaster.receiving_account_number}
+                        </p>
+                        {selectedPaymentMaster.account_holder_name && (
+                          <p className="text-xs font-bold text-[#1B3A2B]">
+                            হিসাবের নাম: {selectedPaymentMaster.account_holder_name}
+                          </p>
                         )}
-                      </button>
+                      </div>
+                      {selectedPaymentMaster.receiving_account_number && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleCopyAccount(
+                              selectedPaymentMaster.receiving_account_number
+                            )
+                          }
+                          className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl border border-[#286B50]/30 bg-white px-3.5 text-xs font-bold text-[#286B50] hover:bg-[#FFF8E9]"
+                        >
+                          {copiedBkash ? (
+                            <>
+                              <Check className="h-4 w-4 text-[#286B50]" />
+                              <span>কপি হয়েছে</span>
+                            </>
+                          ) : (
+                            <>
+                              <Copy className="h-4 w-4" />
+                              <span>নম্বর কপি করুন</span>
+                            </>
+                          )}
+                        </button>
+                      )}
                     </div>
-                    <p className="mt-2 text-xs text-pink-800">
-                      টাকা পাঠানোর পর নিচে প্রেরকের নম্বর ও ট্রানজেকশন আইডি (TrxID) লিখুন। কমিটি যাচাইয়ের পর টিকিট সক্রিয় হবে।
-                    </p>
-                  </div>
-                )}
-
-                {paymentMethod === "NAGAD" && settings.nagad_number && (
-                  <div className="rounded-xl border border-orange-200 bg-orange-50 p-3.5 text-xs text-orange-950">
-                    কমিটির নগদ নম্বর:{" "}
-                    <strong className="font-mono text-sm">
-                      {settings.nagad_number}
-                    </strong>
+                    {selectedPaymentMaster.instructions_bn && (
+                      <p className="mt-2 text-xs leading-relaxed text-[#26352D]">
+                        {selectedPaymentMaster.instructions_bn}
+                      </p>
+                    )}
                   </div>
                 )}
 
                 {paymentMethod === "CASH" ? (
-                  <div className="rounded-xl border border-amber-200 bg-amber-50 p-3.5 text-xs leading-relaxed text-amber-950">
-                    আপনি এখন নিবন্ধন জমা দিয়ে পরবর্তীতে কমিটির অনুমোদিত বুথে বা কোষাধ্যক্ষের কাছে নগদ অর্থ পরিশোধ করতে পারবেন। পরিশোধ না হওয়া পর্যন্ত পেমেন্ট অবস্থা &ldquo;অপরিশোধিত&rdquo; থাকবে।
+                  <div className="rounded-xl border border-amber-300 bg-[#FFF8E9] p-3.5 text-xs leading-relaxed text-amber-950">
+                    পেমেন্ট ছাড়া বুকিং: আপনার টিকিট আগামী <strong>৪৮ ঘণ্টা</strong> সংরক্ষিত (BOOKED / UNPAID) থাকবে। নির্ধারিত সময়ের মধ্যে টিকিট চেক পেজ থেকে বিকাশ/নগদ TrxID জমা দিতে পারবেন অথবা কমিটির বুথে নগদ পরিশোধ করতে পারবেন।
                   </div>
                 ) : (
                   <div className="space-y-3.5">

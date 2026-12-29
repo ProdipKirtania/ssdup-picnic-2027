@@ -28,11 +28,11 @@ export default async function PaperBookPage() {
     <AdminShell logoSrc={logoSrc} user={user} activeTab="paper-book">
       <div className="space-y-4">
         <div>
-          <h1 className="text-xl font-bold text-[#1E3A8A] sm:text-2xl">
-            পেপার বুক ব্যবস্থাপনা (৫০১–১০০০)
+          <h1 className="text-xl font-bold text-[#286B50] sm:text-2xl">
+            পেপার বুক ও প্রি-প্রিন্টেড টিকিট (SSDUP-0001–0500)
           </h1>
           <p className="text-xs text-slate-600 sm:text-sm">
-            মুদ্রিত টিকিট বই বরাদ্দ, বিক্রিত টিকিট ডিজিটাইজেশন এবং অবিক্রিত/ভয়েড হিসাব (QR কোড ব্যতীত)
+            ইউনিফাইড ৫০০-টিকিট ইনভেন্টরি (QR স্টিকারসহ) ব্যবস্থাপনা, বিক্রিত টিকিট অনলাইন এন্ট্রি এবং অডিট
           </p>
         </div>
 

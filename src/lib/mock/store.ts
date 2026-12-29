@@ -84,6 +84,8 @@ import {
   getRegistrationStatusLabelBn,
   isValidBdPhone,
   normalizeBdPhone,
+  normalizeCanonicalChannel,
+  normalizeDigits,
   normalizeTicketId,
 } from "@/lib/bengali";
 import { hasFinancialAccess } from "@/lib/auth/rbac";
@@ -132,11 +134,13 @@ import type {
   RaffleWinnerRecord,
 } from "@/types/raffle";
 import type {
+  BookingStatus,
   BuildingOption,
   GalleryItem,
   LookupRegistrationResult,
   ParticipantPhotoStatus,
   PaymentMethod,
+  PaymentMethodMasterRecord,
   PaymentStatus,
   PublicEventSummary,
   RegisteredParticipantSummary,
@@ -165,6 +169,10 @@ interface MockRegistration {
   event_id: string;
   family_id: string;
   channel: RegistrationChannel;
+  booking_status?: BookingStatus;
+  payment_deadline_at?: string | null;
+  expired_at?: string | null;
+  expiry_reason?: string;
   registration_status: RegistrationStatus;
   payment_status: PaymentStatus;
   total_amount: number;
@@ -228,6 +236,9 @@ interface MockPayment {
   rejection_reason?: string | null;
   verification_checklist?: PaymentVerificationChecklist | null;
   verification_history?: PaymentVerificationLogItem[];
+  payment_method_id?: string | null;
+  receiving_account_snapshot?: string;
+  receiving_holder_snapshot?: string;
   notes?: string | null;
   created_at: string;
 }
@@ -321,6 +332,7 @@ interface MockDbState {
   ticketInventory: TicketInventoryRecord[];
   ticketLifecycleLogs: TicketLifecycleLogRecord[];
   reservationTtlMinutes?: number;
+  paymentMethods?: PaymentMethodMasterRecord[];
   raffleDraws?: RaffleDrawRecord[];
   raffleWinners?: RaffleWinnerRecord[];
   rolePermissions?: Record<UserRole, MockRolePermissionRecord>;
@@ -388,15 +400,72 @@ function ensurePhase3FinanceState(state: MockDbState): void {
       sort_order: c.sort_order,
     }));
   }
+  if (!state.reservationTtlMinutes || state.reservationTtlMinutes === 15) {
+    state.reservationTtlMinutes = 2880;
+  }
+  const nowPm = new Date().toISOString();
+  if (!state.paymentMethods || state.paymentMethods.length === 0) {
+    state.paymentMethods = [
+      {
+        id: "pm-cash",
+        event_id: DEFAULT_EVENT.id,
+        code: "CASH",
+        name_bn: "ক্যাশ",
+        payment_type: "CASH",
+        provider_name: "Cash Collection",
+        receiving_account_number: "",
+        account_holder_name: "",
+        account_type: "",
+        instructions_bn:
+          "অনুমোদিত কমিটি বুথ অথবা কোষাধ্যক্ষের কাছে নগদ পরিশোধ করুন।",
+        is_active: true,
+        display_order: 1,
+        created_at: nowPm,
+        updated_at: nowPm,
+      },
+      {
+        id: "pm-bkash",
+        event_id: DEFAULT_EVENT.id,
+        code: "BKASH",
+        name_bn: "বিকাশ",
+        payment_type: "MFS",
+        provider_name: "bKash",
+        receiving_account_number: "01728837907",
+        account_holder_name: "জনি পাল, কোষাধ্যক্ষ",
+        account_type: "Personal",
+        instructions_bn:
+          "উপরের নম্বরে বিকাশের মাধ্যমে টাকা পাঠানোর পর Transaction ID (TrxID) অবশ্যই প্রদান করুন। TrxID ছাড়া বিকাশ পেমেন্ট জমা দেওয়া যাবে না।",
+        is_active: true,
+        display_order: 2,
+        created_at: nowPm,
+        updated_at: nowPm,
+      },
+      {
+        id: "pm-nagad",
+        event_id: DEFAULT_EVENT.id,
+        code: "NAGAD",
+        name_bn: "নগদ",
+        payment_type: "MFS",
+        provider_name: "Nagad",
+        receiving_account_number: "",
+        account_holder_name: "",
+        account_type: "",
+        instructions_bn:
+          "সুপার অ্যাডমিন কর্তৃক প্রাপক নম্বর যুক্ত হলে সক্রিয় হবে।",
+        is_active: false,
+        display_order: 3,
+        created_at: nowPm,
+        updated_at: nowPm,
+      },
+    ];
+  }
   if (!state.financialSettings) {
     state.financialSettings = {
-      enabled_methods: ["CASH", "BKASH_PRA", "NAGAD", "ROCKET", "BANK"],
+      enabled_methods: ["CASH", "BKASH"],
       bkash_accounts: [
-        { label: "অফিসিয়াল বিকাশ (PRA)", number: DEFAULT_SETTINGS.bkash_pra_number },
+        { label: "জনি পাল, কোষাধ্যক্ষ", number: "01728837907" },
       ],
-      nagad_accounts: DEFAULT_SETTINGS.nagad_number
-        ? [{ label: "অফিসিয়াল নগদ", number: DEFAULT_SETTINGS.nagad_number }]
-        : [],
+      nagad_accounts: [],
       bank_accounts: [],
       receipt_prefix: "RCP",
       voucher_prefix: "VCH",
@@ -405,7 +474,7 @@ function ensurePhase3FinanceState(state: MockDbState): void {
       reporting_start_date: "",
       reporting_end_date: "",
       updated_by_name: "System Default",
-      updated_at: new Date().toISOString(),
+      updated_at: nowPm,
     };
   }
 }
@@ -719,7 +788,7 @@ export function reconcileUnified500InventoryInState(
     slot.reserved_at = isSold ? null : p.created_at;
     slot.reserved_until = isSold
       ? null
-      : new Date(Date.now() + 15 * 60_000).toISOString();
+      : new Date(Date.now() + 2880 * 60_000).toISOString();
     slot.sold_at = isSold ? p.created_at : null;
     if (existingQr?.token_hash) {
       slot.qr_token_hash = existingQr.token_hash;
@@ -1103,12 +1172,34 @@ export function sweepExpiredMockReservations(
   for (const slot of state.ticketInventory) {
     if (
       slot.inventory_status === "RESERVED" &&
-      slot.reserved_until &&
-      slot.reserved_until <= nowIso
+      slot.registration_id
     ) {
+      const reg = state.registrations.find((r) => r.id === slot.registration_id);
+      if (!reg) continue;
+      const effectiveBookingStatus = deriveBookingStatus(state, reg);
+      const hasProtectedPayment = state.payments.some(
+        (pm) =>
+          pm.registration_id === reg.id &&
+          (pm.status === "PENDING_VERIFICATION" || pm.status === "VERIFIED")
+      );
+      // Critical rule (Section 6.3): NEVER auto-expire PENDING_VERIFICATION or PARTIAL bookings
+      if (
+        effectiveBookingStatus !== "BOOKED" ||
+        reg.payment_status !== "UNPAID" ||
+        reg.paid_amount > 0 ||
+        hasProtectedPayment
+      ) {
+        continue;
+      }
+
+      const deadline = reg.payment_deadline_at || slot.reserved_until;
+      if (!deadline || deadline > nowIso) {
+        continue;
+      }
+
       const prevParticipantId = slot.participant_id;
       const prevRegId = slot.registration_id;
-      if (prevRegId) affectedRegIds.add(prevRegId);
+      affectedRegIds.add(prevRegId);
 
       slot.inventory_status = "AVAILABLE";
       slot.sales_channel = null;
@@ -1123,7 +1214,7 @@ export function sweepExpiredMockReservations(
         for (const t of state.tickets) {
           if (t.participant_id === prevParticipantId) {
             t.status = "REVOKED";
-            t.revoked_reason = "RESERVATION_EXPIRED";
+            t.revoked_reason = "48H_PAYMENT_DEADLINE_EXPIRED";
             t.revoked_at = nowIso;
           }
         }
@@ -1145,7 +1236,7 @@ export function sweepExpiredMockReservations(
         actor_type: "SYSTEM",
         actor_id: null,
         actor_name: "ReservationSweeper",
-        reason: "RESERVATION_EXPIRED",
+        reason: "48H_PAYMENT_DEADLINE_EXPIRED",
         metadata: {
           previous_participant_id: prevParticipantId,
           previous_registration_id: prevRegId,
@@ -1166,12 +1257,28 @@ export function sweepExpiredMockReservations(
     );
     if (
       !stillHoldsAny &&
-      reg.registration_status === "PENDING" &&
+      deriveBookingStatus(state, reg) === "BOOKED" &&
+      reg.payment_status === "UNPAID" &&
       reg.paid_amount === 0
     ) {
+      reg.booking_status = "EXPIRED";
       reg.registration_status = "REJECTED";
+      reg.expired_at = nowIso;
+      reg.expiry_reason = "48H_PAYMENT_DEADLINE_EXPIRED";
       reg.void_reason = "RESERVATION_EXPIRED";
       expiredRegistrationIds.push(regId);
+      appendAudit(
+        state,
+        { type: "SYSTEM", id: null, name: "ReservationSweeper" },
+        "BOOKING_EXPIRED",
+        "registrations",
+        reg.id,
+        {
+          module: "TICKET",
+          reason: "48H_PAYMENT_DEADLINE_EXPIRED",
+          total_amount: reg.total_amount,
+        }
+      );
     }
   }
 
@@ -1241,10 +1348,14 @@ function reserveOrAssignUnifiedMockTickets(
     opts.reg.payment_status === "PAID" ||
     opts.reg.payment_status === "FREE";
   const targetStatus: TicketInventoryStatus = isSold ? "SOLD" : "RESERVED";
-  const ttlMinutes = state.reservationTtlMinutes ?? 15;
+  const ttlMinutes = state.reservationTtlMinutes ?? 2880;
   const reservedUntil = isSold
     ? null
-    : new Date(Date.parse(now) + ttlMinutes * 60_000).toISOString();
+    : opts.reg.payment_deadline_at ||
+      new Date(Date.parse(now) + ttlMinutes * 60_000).toISOString();
+  if (!isSold && !opts.reg.payment_deadline_at) {
+    opts.reg.payment_deadline_at = reservedUntil;
+  }
 
   opts.participants.forEach((p, idx) => {
     const slot = selectedSlots[idx];
@@ -1474,12 +1585,79 @@ function revokeTicketsForRegistration(
   }
 }
 
+function getPaymentProviderKey(method: PaymentMethod | string): string {
+  const m = (method || "").toUpperCase();
+  if (m === "BKASH_PRA" || m === "BKASH") return "BKASH";
+  return m;
+}
+
+function resolvePaymentMethodMaster(
+  state: MockDbState,
+  methodCode: PaymentMethod | string
+): PaymentMethodMasterRecord | null {
+  ensurePhase3FinanceState(state);
+  const key = getPaymentProviderKey(methodCode);
+  return (
+    (state.paymentMethods || []).find(
+      (pm) => pm.code.toUpperCase() === key || pm.code.toUpperCase() === methodCode.toUpperCase()
+    ) ?? null
+  );
+}
+
+function deriveBookingStatus(
+  state: MockDbState,
+  reg: MockRegistration
+): BookingStatus {
+  if (reg.booking_status) return reg.booking_status;
+  if (reg.registration_status === "VOID") return "CANCELLED";
+  if (reg.registration_status === "REJECTED") {
+    return reg.void_reason === "RESERVATION_EXPIRED" ? "EXPIRED" : "CANCELLED";
+  }
+  if (
+    reg.registration_status === "CONFIRMED" ||
+    reg.payment_status === "PAID" ||
+    reg.payment_status === "FREE"
+  ) {
+    return "CONFIRMED";
+  }
+  const hasPending = state.payments.some(
+    (p) => p.registration_id === reg.id && p.status === "PENDING_VERIFICATION"
+  );
+  if (hasPending || reg.payment_status === "PENDING_VERIFICATION") {
+    return "PENDING_VERIFICATION";
+  }
+  return "BOOKED";
+}
+
+function isPaymentOverdue(
+  p: MockPayment,
+  reg: MockRegistration | undefined,
+  nowMs = Date.now()
+): boolean {
+  if (p.status !== "PENDING_VERIFICATION") return false;
+  const createdMs = Date.parse(p.created_at);
+  if (!Number.isNaN(createdMs) && nowMs - createdMs > 24 * 3600_000) {
+    return true;
+  }
+  if (reg?.payment_deadline_at) {
+    const deadlineMs = Date.parse(reg.payment_deadline_at);
+    if (!Number.isNaN(deadlineMs) && nowMs > deadlineMs) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function recalculateRegistrationTotals(
   state: MockDbState,
   reg: MockRegistration
 ): void {
   if (reg.registration_status === "VOID") {
     reg.payment_status = "VOID";
+    reg.booking_status = "CANCELLED";
+    return;
+  }
+  if (reg.booking_status === "EXPIRED") {
     return;
   }
   const regPayments = state.payments.filter(
@@ -1492,20 +1670,28 @@ function recalculateRegistrationTotals(
   reg.paid_amount = verifiedPaid;
   reg.due_amount = Math.max(0, reg.total_amount - verifiedPaid);
 
+  const hasPendingVerification = regPayments.some(
+    (p) => p.status === "PENDING_VERIFICATION"
+  );
+
   if (reg.total_amount === 0) {
     reg.payment_status = "FREE";
     if (reg.registration_status === "PENDING") {
       reg.registration_status = "CONFIRMED";
     }
+    reg.booking_status = "CONFIRMED";
   } else if (verifiedPaid >= reg.total_amount) {
     reg.payment_status = "PAID";
     if (reg.registration_status === "PENDING") {
       reg.registration_status = "CONFIRMED";
     }
+    reg.booking_status = "CONFIRMED";
+  } else if (hasPendingVerification) {
+    reg.payment_status = verifiedPaid > 0 ? "PARTIAL" : "PENDING_VERIFICATION";
+    reg.booking_status = "PENDING_VERIFICATION";
   } else if (verifiedPaid > 0) {
     reg.payment_status = "PARTIAL";
-  } else if (regPayments.some((p) => p.status === "PENDING_VERIFICATION")) {
-    reg.payment_status = "PENDING_VERIFICATION";
+    reg.booking_status = "BOOKED";
   } else if (
     regPayments.some((p) => p.status === "REJECTED") &&
     !regPayments.some(
@@ -1513,14 +1699,188 @@ function recalculateRegistrationTotals(
     )
   ) {
     reg.payment_status = "REJECTED";
+    reg.booking_status = "BOOKED";
   } else if (
     regPayments.some((p) => p.status === "REFUNDED") &&
     verifiedPaid === 0
   ) {
     reg.payment_status = "REFUNDED";
+    reg.booking_status = "CANCELLED";
   } else {
     reg.payment_status = "UNPAID";
+    reg.booking_status = "BOOKED";
   }
+}
+
+export function sweepMockExpiredBookings(nowIso = new Date().toISOString()): {
+  released_count: number;
+  expired_registration_ids: string[];
+} {
+  const state = loadState();
+  const res = sweepExpiredMockReservations(state, nowIso);
+  if (res.releasedCount > 0 || res.expiredRegistrationIds.length > 0) {
+    saveState(state);
+  }
+  return {
+    released_count: res.releasedCount,
+    expired_registration_ids: res.expiredRegistrationIds,
+  };
+}
+
+export function listMockPaymentMethods(
+  includeInactive = false
+): PaymentMethodMasterRecord[] {
+  const state = loadState();
+  ensurePhase3FinanceState(state);
+  return [...(state.paymentMethods || [])]
+    .filter((pm) => includeInactive || pm.is_active)
+    .sort((a, b) => a.display_order - b.display_order);
+}
+
+export function createMockPaymentMethod(
+  actor: AdminSessionUser,
+  input: {
+    code: string;
+    name_bn: string;
+    payment_type: "CASH" | "MFS" | "BANK" | "OTHER";
+    provider_name: string;
+    receiving_account_number: string;
+    account_holder_name: string;
+    account_type: string;
+    instructions_bn: string;
+    is_active: boolean;
+    display_order: number;
+  }
+): PaymentMethodMasterRecord {
+  const state = loadState();
+  ensurePhase3FinanceState(state);
+  const code = input.code.trim().toUpperCase();
+  if (
+    (state.paymentMethods || []).some((pm) => pm.code.toUpperCase() === code)
+  ) {
+    throw new MockStoreError(
+      "DUPLICATE_PAYMENT_METHOD",
+      `পেমেন্ট কোড "${code}" ইতিপূর্বে তৈরি রয়েছে।`,
+      409
+    );
+  }
+  if (
+    input.is_active &&
+    input.payment_type === "MFS" &&
+    (!input.receiving_account_number.trim() || !input.account_holder_name.trim())
+  ) {
+    throw new MockStoreError(
+      "ACCOUNT_INFO_REQUIRED",
+      "মোবাইল ব্যাংকিং (MFS) সক্রিয় করতে প্রাপক নম্বর ও হিসাবধারীর নাম দিন।",
+      400
+    );
+  }
+
+  const now = new Date().toISOString();
+  const created: PaymentMethodMasterRecord = {
+    id: `pm-${crypto.randomUUID().slice(0, 8)}`,
+    event_id: DEFAULT_EVENT.id,
+    code,
+    name_bn: input.name_bn.trim(),
+    payment_type: input.payment_type,
+    provider_name: input.provider_name.trim(),
+    receiving_account_number: input.receiving_account_number.trim(),
+    account_holder_name: input.account_holder_name.trim(),
+    account_type: input.account_type.trim(),
+    instructions_bn: input.instructions_bn.trim(),
+    is_active: input.is_active,
+    display_order: input.display_order,
+    created_at: now,
+    updated_at: now,
+  };
+  state.paymentMethods!.push(created);
+  appendAudit(
+    state,
+    { type: actor.role, id: actor.id, name: actor.name_bn },
+    "PAYMENT_METHOD_CREATED",
+    "payment_methods",
+    created.id,
+    { module: "FINANCE", code: created.code, is_active: created.is_active }
+  );
+  saveState(state);
+  return created;
+}
+
+export function updateMockPaymentMethod(
+  actor: AdminSessionUser,
+  input: {
+    id: string;
+    name_bn?: string;
+    payment_type?: "CASH" | "MFS" | "BANK" | "OTHER";
+    provider_name?: string;
+    receiving_account_number?: string;
+    account_holder_name?: string;
+    account_type?: string;
+    instructions_bn?: string;
+    is_active?: boolean;
+    display_order?: number;
+  }
+): PaymentMethodMasterRecord {
+  const state = loadState();
+  ensurePhase3FinanceState(state);
+  const pm = (state.paymentMethods || []).find((m) => m.id === input.id);
+  if (!pm) {
+    throw new MockStoreError("NOT_FOUND", "পেমেন্ট মাধ্যম পাওয়া যায়নি।", 404);
+  }
+
+  const nextType = input.payment_type ?? pm.payment_type;
+  const nextActive = input.is_active ?? pm.is_active;
+  const nextAcct = (
+    input.receiving_account_number ?? pm.receiving_account_number
+  ).trim();
+  const nextHolder = (input.account_holder_name ?? pm.account_holder_name).trim();
+
+  if (nextActive && nextType === "MFS" && (!nextAcct || !nextHolder)) {
+    throw new MockStoreError(
+      "ACCOUNT_INFO_REQUIRED",
+      "সক্রিয় করতে প্রাপক নম্বর এবং হিসাবধারীর নাম অবশ্যই দিতে হবে।",
+      400
+    );
+  }
+
+  const prevSnapshot = {
+    receiving_account_number: pm.receiving_account_number,
+    account_holder_name: pm.account_holder_name,
+    is_active: pm.is_active,
+  };
+
+  if (input.name_bn !== undefined) pm.name_bn = input.name_bn.trim();
+  if (input.payment_type !== undefined) pm.payment_type = input.payment_type;
+  if (input.provider_name !== undefined)
+    pm.provider_name = input.provider_name.trim();
+  pm.receiving_account_number = nextAcct;
+  pm.account_holder_name = nextHolder;
+  if (input.account_type !== undefined) pm.account_type = input.account_type.trim();
+  if (input.instructions_bn !== undefined)
+    pm.instructions_bn = input.instructions_bn.trim();
+  pm.is_active = nextActive;
+  if (input.display_order !== undefined) pm.display_order = input.display_order;
+  pm.updated_at = new Date().toISOString();
+
+  appendAudit(
+    state,
+    { type: actor.role, id: actor.id, name: actor.name_bn },
+    "PAYMENT_METHOD_UPDATED",
+    "payment_methods",
+    pm.id,
+    {
+      module: "FINANCE",
+      code: pm.code,
+      previous: prevSnapshot,
+      next: {
+        receiving_account_number: pm.receiving_account_number,
+        account_holder_name: pm.account_holder_name,
+        is_active: pm.is_active,
+      },
+    }
+  );
+  saveState(state);
+  return pm;
 }
 
 // ============================================================================
@@ -1544,11 +1904,22 @@ export function getMockPublicEventSummary(): PublicEventSummary {
     (t) => t.inventory_status === "AVAILABLE"
   ).length;
 
+  const bkashPm = resolvePaymentMethodMaster(state, "BKASH");
+  const nagadPm = resolvePaymentMethodMaster(state, "NAGAD");
+
   return {
     event: DEFAULT_EVENT,
     settings: {
       ...DEFAULT_SETTINGS,
-      reservation_ttl_minutes: state.reservationTtlMinutes ?? 15,
+      bkash_pra_number:
+        bkashPm?.is_active && bkashPm.receiving_account_number
+          ? bkashPm.receiving_account_number
+          : DEFAULT_SETTINGS.bkash_pra_number,
+      nagad_number:
+        nagadPm?.is_active && nagadPm.receiving_account_number
+          ? nagadPm.receiving_account_number
+          : null,
+      reservation_ttl_minutes: state.reservationTtlMinutes ?? 2880,
       hero_cover_url:
         state.landingMedia.heroCoverUrl || DEFAULT_SETTINGS.hero_cover_url,
       gallery_items:
@@ -1636,6 +2007,10 @@ export function registerMockFamily(
       building_id: family.building_id,
       building_name_bn: resolveFamilyBuildingDisplay(state, family),
       custom_building_name: family.custom_building_name,
+      channel: existingReg.channel,
+      booking_status: deriveBookingStatus(state, existingReg),
+      payment_deadline_at: existingReg.payment_deadline_at ?? null,
+      created_at: existingReg.created_at,
       registration_status: existingReg.registration_status,
       payment_status: existingReg.payment_status,
       total_amount: existingReg.total_amount,
@@ -1659,17 +2034,51 @@ export function registerMockFamily(
   }
 
   const isDigitalMethod =
+    payload.payment.method === "BKASH" ||
     payload.payment.method === "BKASH_PRA" ||
     payload.payment.method === "NAGAD" ||
     payload.payment.method === "ROCKET" ||
     payload.payment.method === "BANK" ||
     payload.payment.method === "OTHER";
   const normalizedTrx = payload.payment.trx_id?.trim().toUpperCase() || "";
+  const pmMaster =
+    totalAmount > 0
+      ? resolvePaymentMethodMaster(state, payload.payment.method)
+      : null;
+
+  if (totalAmount > 0 && isDigitalMethod) {
+    if (pmMaster && !pmMaster.is_active) {
+      throw new MockStoreError(
+        "PAYMENT_METHOD_INACTIVE",
+        `${pmMaster.name_bn} পেমেন্ট মাধ্যমটি বর্তমানে সক্রিয় নয়। অন্য সক্রিয় মাধ্যম নির্বাচন করুন।`,
+        400
+      );
+    }
+    if (
+      pmMaster &&
+      pmMaster.payment_type === "MFS" &&
+      !pmMaster.receiving_account_number.trim()
+    ) {
+      throw new MockStoreError(
+        "PAYMENT_ACCOUNT_NOT_CONFIGURED",
+        `${pmMaster.name_bn} প্রাপক নম্বর এখনো সেট করা হয়নি।`,
+        400
+      );
+    }
+  }
+
+  const receivingAcctSnapshot =
+    pmMaster?.receiving_account_number?.trim() || "";
+  const receivingHolderSnapshot =
+    pmMaster?.account_holder_name?.trim() || "";
+  const providerKey = getPaymentProviderKey(payload.payment.method);
 
   if (totalAmount > 0 && isDigitalMethod && normalizedTrx) {
     const duplicateTrx = state.payments.some(
       (p) =>
-        p.method === payload.payment.method &&
+        getPaymentProviderKey(p.method) === providerKey &&
+        (p.receiving_account_snapshot || receivingAcctSnapshot) ===
+          receivingAcctSnapshot &&
         p.status !== "VOID" &&
         p.status !== "REJECTED" &&
         p.trx_id.trim().toUpperCase() === normalizedTrx
@@ -1684,8 +2093,9 @@ export function registerMockFamily(
         {
           module: "FINANCE",
           method: payload.payment.method,
+          receiving_account: receivingAcctSnapshot,
           trx_id: normalizedTrx,
-          channel: "ONLINE_SELF",
+          channel: "ONLINE",
         }
       );
       saveState(state);
@@ -1699,15 +2109,23 @@ export function registerMockFamily(
 
   let paymentStatus: PaymentStatus = "UNPAID";
   let registrationStatus: RegistrationStatus = "PENDING";
+  let bookingStatus: BookingStatus = "BOOKED";
   if (totalAmount === 0) {
     paymentStatus = "FREE";
     registrationStatus = "CONFIRMED";
+    bookingStatus = "CONFIRMED";
   } else if (isDigitalMethod && normalizedTrx) {
     paymentStatus = "PENDING_VERIFICATION";
     registrationStatus = "PENDING";
+    bookingStatus = "PENDING_VERIFICATION";
   }
 
   const now = new Date().toISOString();
+  const ttlMinutes = state.reservationTtlMinutes ?? 2880;
+  const paymentDeadlineIso =
+    totalAmount === 0
+      ? null
+      : new Date(Date.parse(now) + ttlMinutes * 60_000).toISOString();
   const buildingInfo = resolveBuildingInput(
     state,
     payload.building_id ?? null,
@@ -1734,7 +2152,9 @@ export function registerMockFamily(
     id: registrationId,
     event_id: DEFAULT_EVENT.id,
     family_id: familyId,
-    channel: "ONLINE_SELF",
+    channel: "ONLINE",
+    booking_status: bookingStatus,
+    payment_deadline_at: paymentDeadlineIso,
     registration_status: registrationStatus,
     payment_status: paymentStatus,
     total_amount: totalAmount,
@@ -1798,7 +2218,7 @@ export function registerMockFamily(
   const reservedSlots = reserveOrAssignUnifiedMockTickets(state, {
     reg: newReg,
     participants: newParticipants,
-    channel: "ONLINE_SELF",
+    channel: "ONLINE",
     actor: { type: "PUBLIC", id: null, name: payload.members[0].name },
     nowIso: now,
   });
@@ -1809,7 +2229,7 @@ export function registerMockFamily(
       event_id: DEFAULT_EVENT.id,
       registration_id: registrationId,
       family_id: familyId,
-      method: payload.payment.method,
+      method: providerKey === "BKASH" ? "BKASH" : payload.payment.method,
       amount: payload.payment.amount,
       sender_phone: payload.payment.sender_phone ?? "",
       trx_id: normalizedTrx,
@@ -1820,6 +2240,9 @@ export function registerMockFamily(
       screenshot_url: payload.payment.screenshot_url ?? null,
       submitted_by_name: payload.members[0]?.name || payload.members[0]?.phone || "অনলাইন নিবন্ধনকারী",
       status: "PENDING_VERIFICATION",
+      payment_method_id: pmMaster?.id ?? null,
+      receiving_account_snapshot: receivingAcctSnapshot,
+      receiving_holder_snapshot: receivingHolderSnapshot,
       verification_history: [],
       created_at: now,
     });
@@ -1832,7 +2255,7 @@ export function registerMockFamily(
     const ensured = ensureTicketAndQrForParticipant(
       state,
       newParticipants[i],
-      "ONLINE_SELF",
+      "ONLINE",
       registrationStatus
     );
     const slot = reservedSlots[i];
@@ -1849,7 +2272,13 @@ export function registerMockFamily(
     "ONLINE_REGISTRATION_CREATED",
     "registrations",
     registrationId,
-    { tracking_code: trackingCode, members: payload.members.length, total_amount: totalAmount }
+    {
+      tracking_code: trackingCode,
+      members: payload.members.length,
+      total_amount: totalAmount,
+      booking_status: bookingStatus,
+      payment_deadline_at: paymentDeadlineIso,
+    }
   );
   saveState(state);
 
@@ -1861,11 +2290,181 @@ export function registerMockFamily(
     building_id: buildingInfo.building_id,
     building_name_bn: resolveFamilyBuildingDisplay(state, newFamily),
     custom_building_name: buildingInfo.custom_building_name,
+    channel: "ONLINE",
+    booking_status: bookingStatus,
+    payment_deadline_at: paymentDeadlineIso,
+    created_at: now,
     registration_status: registrationStatus,
     payment_status: paymentStatus,
     total_amount: totalAmount,
     participants: participantsOut,
     source: "mock",
+  };
+}
+
+/**
+ * Allows a participant with an active 48h BOOKED / UNPAID (or REJECTED-repay)
+ * registration to submit bKash/Nagad TrxID online before the deadline expires.
+ */
+export function submitMockPayLaterPayment(input: {
+  booking_ref: string;
+  mobile: string;
+  method: "BKASH" | "BKASH_PRA" | "NAGAD";
+  amount: number;
+  sender_phone: string;
+  trx_id: string;
+  payment_date?: string;
+  payment_reference?: string;
+  screenshot_url?: string | null;
+}): {
+  tracking_code: string;
+  booking_status: BookingStatus;
+  payment_status: PaymentStatus;
+  ticket_codes: string[];
+  message_bn: string;
+} {
+  const state = loadState();
+  const now = new Date().toISOString();
+  sweepExpiredMockReservations(state, now);
+
+  const ref = normalizeDigits(input.booking_ref).trim().toUpperCase();
+  const mobile = normalizeBdPhone(input.mobile);
+
+  let family = state.families.find(
+    (f) => f.tracking_code.toUpperCase() === ref && f.primary_phone === mobile
+  );
+  let reg: MockRegistration | undefined;
+
+  if (family) {
+    reg = state.registrations.find((r) => r.family_id === family!.id);
+  } else {
+    const matchedPart = state.participants.find(
+      (p) =>
+        (p.ticket_code?.toUpperCase() === ref ||
+          formatCanonicalTicketCode(p.ticket_serial) === ref) &&
+        (p.phone === mobile ||
+          state.families.find((f) => f.id === p.family_id)?.primary_phone === mobile)
+    );
+    if (matchedPart) {
+      family = state.families.find((f) => f.id === matchedPart.family_id);
+      reg = state.registrations.find((r) => r.id === matchedPart.registration_id);
+    }
+  }
+
+  if (!family || !reg) {
+    throw new MockStoreError(
+      "BOOKING_NOT_FOUND",
+      "দুঃখিত! প্রদত্ত Booking/Ticket ID ও মোবাইল নম্বর দিয়ে কোনো বুকিং পাওয়া যায়নি।",
+      404
+    );
+  }
+
+  const bookingStatus = deriveBookingStatus(state, reg);
+  if (bookingStatus === "EXPIRED") {
+    saveState(state);
+    throw new MockStoreError(
+      "BOOKING_EXPIRED",
+      "দুঃখিত! নির্ধারিত সময়ের মধ্যে পেমেন্ট সম্পন্ন না হওয়ায় আপনার বুকিংয়ের মেয়াদ শেষ হয়েছে।",
+      409
+    );
+  }
+  if (bookingStatus === "CANCELLED" || reg.registration_status === "VOID") {
+    throw new MockStoreError(
+      "BOOKING_CANCELLED",
+      "এই বুকিংটি বাতিল করা হয়েছে।",
+      409
+    );
+  }
+  if (bookingStatus === "CONFIRMED" || reg.due_amount <= 0) {
+    throw new MockStoreError(
+      "ALREADY_CONFIRMED",
+      "এই বুকিংয়ের সম্পূর্ণ পেমেন্ট ইতিপূর্বে অনুমোদিত হয়েছে।",
+      409
+    );
+  }
+
+  const pmMaster = resolvePaymentMethodMaster(state, input.method);
+  if (!pmMaster || !pmMaster.is_active || !pmMaster.receiving_account_number.trim()) {
+    throw new MockStoreError(
+      "PAYMENT_METHOD_INACTIVE",
+      "নির্বাচিত পেমেন্ট মাধ্যমটি বর্তমানে সক্রিয় নেই।",
+      400
+    );
+  }
+
+  const normalizedTrx = normalizeDigits(input.trx_id).trim().toUpperCase();
+  const providerKey = getPaymentProviderKey(input.method);
+  const receivingAcct = pmMaster.receiving_account_number.trim();
+
+  const dupTrx = state.payments.some(
+    (p) =>
+      getPaymentProviderKey(p.method) === providerKey &&
+      (p.receiving_account_snapshot || receivingAcct) === receivingAcct &&
+      p.status !== "VOID" &&
+      p.status !== "REJECTED" &&
+      p.trx_id.trim().toUpperCase() === normalizedTrx
+  );
+  if (dupTrx) {
+    throw new MockStoreError(
+      "DUPLICATE_TRX_ID",
+      "এই ট্রানজেকশন আইডি (TrxID) দিয়ে ইতিপূর্বে একটি পেমেন্ট জমা দেওয়া হয়েছে।",
+      409
+    );
+  }
+
+  state.payments.push({
+    id: crypto.randomUUID(),
+    event_id: DEFAULT_EVENT.id,
+    registration_id: reg.id,
+    family_id: family.id,
+    method: providerKey === "BKASH" ? "BKASH" : input.method,
+    amount: input.amount,
+    sender_phone: normalizeBdPhone(input.sender_phone),
+    trx_id: normalizedTrx,
+    payment_date: input.payment_date || now.slice(0, 10),
+    receipt_no: generateMockReceiptNo(state, now),
+    payment_reference: input.payment_reference || "",
+    screenshot_url: input.screenshot_url ?? null,
+    submitted_by_name:
+      state.participants.find((p) => p.registration_id === reg!.id)?.name || mobile,
+    status: "PENDING_VERIFICATION",
+    payment_method_id: pmMaster.id,
+    receiving_account_snapshot: receivingAcct,
+    receiving_holder_snapshot: pmMaster.account_holder_name.trim(),
+    verification_history: [],
+    created_at: now,
+  });
+
+  recalculateRegistrationTotals(state, reg);
+
+  const ticketCodes = state.participants
+    .filter((p) => p.registration_id === reg!.id)
+    .map((p) => p.ticket_code || formatCanonicalTicketCode(p.ticket_serial));
+
+  appendAudit(
+    state,
+    { type: "PUBLIC", id: null, name: mobile },
+    "PAY_LATER_PAYMENT_SUBMITTED",
+    "payments",
+    reg.id,
+    {
+      module: "FINANCE",
+      tracking_code: family.tracking_code,
+      method: providerKey,
+      trx_id: normalizedTrx,
+      amount: input.amount,
+      related_ticket_codes: ticketCodes,
+    }
+  );
+
+  saveState(state);
+  return {
+    tracking_code: family.tracking_code,
+    booking_status: reg.booking_status || "PENDING_VERIFICATION",
+    payment_status: reg.payment_status,
+    ticket_codes: ticketCodes,
+    message_bn:
+      "আপনার পেমেন্টের তথ্য জমা হয়েছে। কোষাধ্যক্ষের যাচাই সম্পন্ন হলে পেমেন্ট নিশ্চিত হবে।",
   };
 }
 
@@ -1923,6 +2522,10 @@ function buildLookupResultForFamily(
     result: {
       tracking_code: family.tracking_code,
       channel: reg.channel,
+      booking_status: deriveBookingStatus(state, reg),
+      payment_deadline_at: reg.payment_deadline_at ?? null,
+      expired_at: reg.expired_at ?? null,
+      expiry_reason: reg.expiry_reason ?? "",
       total_members: family.total_members,
       total_amount: reg.total_amount,
       paid_amount: reg.paid_amount,
@@ -2018,12 +2621,26 @@ export function getMockAdminDashboard(
   }
 
   const channelBreakdown: AdminDashboardSummary["channel_breakdown"] = {
+    ONLINE: 0,
+    COMMITTEE_BOOTH: 0,
+    PAPERBOOK: 0,
     ONLINE_SELF: 0,
     BOOTH_DIGITAL: 0,
     WALK_IN: 0,
     OFFLINE_BOOK: 0,
     OFFLINE_PREPRINTED: 0,
   };
+  const bookingBreakdown: NonNullable<AdminDashboardSummary["booking_breakdown"]> = {
+    BOOKED: 0,
+    PENDING_VERIFICATION: 0,
+    CONFIRMED: 0,
+    EXPIRED: 0,
+    CANCELLED: 0,
+  };
+  for (const r of state.registrations) {
+    const bStat = deriveBookingStatus(state, r);
+    bookingBreakdown[bStat] = (bookingBreakdown[bStat] || 0) + 1;
+  }
   for (const r of activeRegs) {
     channelBreakdown[r.channel] = (channelBreakdown[r.channel] || 0) + 1;
   }
@@ -2043,12 +2660,23 @@ export function getMockAdminDashboard(
 
   let financialSummary: AdminDashboardSummary["financial_summary"] = null;
   if (includeFinance) {
+    const expiredRegs = state.registrations.filter(
+      (r) => deriveBookingStatus(state, r) === "EXPIRED"
+    );
+    const totalExpiredAmount = expiredRegs.reduce((s, r) => s + r.total_amount, 0);
+    const totalBookedAmount = state.registrations
+      .filter((r) => r.registration_status !== "VOID" && deriveBookingStatus(state, r) !== "CANCELLED")
+      .reduce((s, r) => s + r.total_amount, 0);
     const totalExpected = activeRegs.reduce((s, r) => s + r.total_amount, 0);
     const totalCollected = activeRegs.reduce((s, r) => s + r.paid_amount, 0);
     const totalDue = activeRegs.reduce((s, r) => s + r.due_amount, 0);
     const pendingPayments = state.payments.filter(
       (p) => p.status === "PENDING_VERIFICATION"
     );
+    const overdueCount = pendingPayments.filter((p) => {
+      const reg = state.registrations.find((r) => r.id === p.registration_id);
+      return isPaymentOverdue(p, reg);
+    }).length;
     const totalDonationsOnly = state.donations
       .filter(
         (d) =>
@@ -2105,14 +2733,17 @@ export function getMockAdminDashboard(
       .reduce((s, h) => s + h.amount, 0);
 
     financialSummary = {
+      total_booked_amount: totalBookedAmount,
       total_ticket_expected: totalExpected,
       total_ticket_collected: totalCollected,
       total_ticket_due: totalDue,
+      total_expired_amount: totalExpiredAmount,
       pending_verification_count: pendingPayments.length,
       pending_verification_amount: pendingPayments.reduce(
         (s, p) => s + p.amount,
         0
       ),
+      overdue_verification_count: overdueCount,
       total_donations: totalDonationsOnly,
       total_donations_only: totalDonationsOnly,
       total_sponsorship_committed: totalSponsorCommitted,
@@ -2156,11 +2787,23 @@ export function getMockAdminDashboard(
     channel_breakdown: includeOps
       ? channelBreakdown
       : {
+          ONLINE: 0,
+          COMMITTEE_BOOTH: 0,
+          PAPERBOOK: 0,
           ONLINE_SELF: 0,
           BOOTH_DIGITAL: 0,
           WALK_IN: 0,
           OFFLINE_BOOK: 0,
           OFFLINE_PREPRINTED: 0,
+        },
+    booking_breakdown: includeOps
+      ? bookingBreakdown
+      : {
+          BOOKED: 0,
+          PENDING_VERIFICATION: 0,
+          CONFIRMED: 0,
+          EXPIRED: 0,
+          CANCELLED: 0,
         },
     serial_pools: includeOps
       ? {
@@ -2328,6 +2971,10 @@ function buildMockEnrichedPaymentRecord(
     rejection_reason: p.rejection_reason,
     verification_checklist: p.verification_checklist ?? null,
     verification_history: p.verification_history ?? [],
+    payment_method_id: p.payment_method_id ?? null,
+    receiving_account_snapshot: p.receiving_account_snapshot ?? "",
+    receiving_holder_snapshot: p.receiving_holder_snapshot ?? "",
+    overdue_flagged: isPaymentOverdue(p, reg),
     notes: p.notes,
     created_at: p.created_at,
   };
@@ -2359,6 +3006,11 @@ function hydrateAdminRegistration(
     primary_phone: family.primary_phone,
     primary_address: family.primary_address,
     channel: reg.channel,
+    canonical_channel: normalizeCanonicalChannel(reg.channel),
+    booking_status: deriveBookingStatus(state, reg),
+    payment_deadline_at: reg.payment_deadline_at ?? null,
+    expired_at: reg.expired_at ?? null,
+    expiry_reason: reg.expiry_reason ?? "",
     registration_status: reg.registration_status,
     payment_status: reg.payment_status,
     total_amount: includeFinance ? reg.total_amount : 0,
@@ -2413,6 +3065,7 @@ export function listMockAdminRegistrations(options: {
   includeFinance: boolean;
 }): AdminRegistrationRecord[] {
   const state = loadState();
+  sweepExpiredMockReservations(state);
   const q = options.query?.trim().toLowerCase() || "";
 
   const hydrated = state.registrations
@@ -2421,15 +3074,19 @@ export function listMockAdminRegistrations(options: {
     .map((reg) => hydrateAdminRegistration(state, reg, options.includeFinance));
 
   return hydrated.filter((item) => {
-    if (options.channel && options.channel !== "ALL" && item.channel !== options.channel) {
-      return false;
+    if (options.channel && options.channel !== "ALL") {
+      const targetUpper = options.channel.toUpperCase();
+      const canonicalMatch =
+        item.canonical_channel === targetUpper || item.channel === targetUpper;
+      if (!canonicalMatch) {
+        return false;
+      }
     }
-    if (
-      options.status &&
-      options.status !== "ALL" &&
-      item.registration_status !== options.status
-    ) {
-      return false;
+    if (options.status && options.status !== "ALL") {
+      const st = options.status.toUpperCase();
+      if (item.booking_status !== st && item.registration_status !== st) {
+        return false;
+      }
     }
     if (
       options.paymentStatus &&
@@ -2461,6 +3118,7 @@ export function listMockAdminRegistrations(options: {
         (p) =>
           p.name.toLowerCase().includes(q) ||
           p.phone.includes(q) ||
+          (p.ticket_code || "").toLowerCase().includes(q) ||
           String(p.ticket_serial).padStart(3, "0").includes(q)
       );
       if (!matchesTracking && !matchesPhone && !matchesBuilding && !matchesParticipant) {
@@ -2474,7 +3132,7 @@ export function listMockAdminRegistrations(options: {
 export function registerMockCommitteeFamily(
   actor: AdminSessionUser,
   input: {
-    channel: "BOOTH_DIGITAL" | "WALK_IN" | "OFFLINE_BOOK" | "OFFLINE_PREPRINTED";
+    channel: RegistrationChannel;
     building_id?: string | null;
     custom_building_name?: string;
     members: RegistrationMemberInput[];
@@ -2511,16 +3169,50 @@ export function registerMockCommitteeFamily(
   const preferredSeqs = input.preferred_ticket_seqs ?? input.paper_serials;
   const normalizedTrx = input.payment.trx_id?.trim().toUpperCase() || "";
   const isDigital =
+    input.payment.method === "BKASH" ||
     input.payment.method === "BKASH_PRA" ||
     input.payment.method === "NAGAD" ||
     input.payment.method === "ROCKET" ||
     input.payment.method === "BANK" ||
     input.payment.method === "OTHER";
 
+  const pmMaster =
+    input.payment.amount > 0
+      ? resolvePaymentMethodMaster(state, input.payment.method)
+      : null;
+
+  if (input.payment.amount > 0 && pmMaster && !pmMaster.is_active) {
+    throw new MockStoreError(
+      "PAYMENT_METHOD_INACTIVE",
+      `${pmMaster.name_bn} পেমেন্ট মাধ্যমটি বর্তমানে সক্রিয় নয়।`,
+      400
+    );
+  }
+  if (
+    input.payment.amount > 0 &&
+    pmMaster &&
+    pmMaster.payment_type === "MFS" &&
+    !pmMaster.receiving_account_number.trim()
+  ) {
+    throw new MockStoreError(
+      "PAYMENT_ACCOUNT_NOT_CONFIGURED",
+      `${pmMaster.name_bn} প্রাপক নম্বর এখনো সেট করা হয়নি।`,
+      400
+    );
+  }
+
+  const receivingAcctSnapshot =
+    pmMaster?.receiving_account_number?.trim() || "";
+  const receivingHolderSnapshot =
+    pmMaster?.account_holder_name?.trim() || "";
+  const providerKey = getPaymentProviderKey(input.payment.method);
+
   if (input.payment.amount > 0 && isDigital && normalizedTrx) {
     const duplicate = state.payments.some(
       (p) =>
-        p.method === input.payment.method &&
+        getPaymentProviderKey(p.method) === providerKey &&
+        (p.receiving_account_snapshot || receivingAcctSnapshot) ===
+          receivingAcctSnapshot &&
         p.status !== "VOID" &&
         p.status !== "REJECTED" &&
         p.trx_id.trim().toUpperCase() === normalizedTrx
@@ -2535,6 +3227,7 @@ export function registerMockCommitteeFamily(
         {
           module: "FINANCE",
           method: input.payment.method,
+          receiving_account: receivingAcctSnapshot,
           trx_id: normalizedTrx,
           channel: input.channel,
         }
@@ -2549,6 +3242,11 @@ export function registerMockCommitteeFamily(
   }
 
   const now = new Date().toISOString();
+  const ttlMinutes = state.reservationTtlMinutes ?? 2880;
+  const paymentDeadlineIso =
+    totalAmount === 0
+      ? null
+      : new Date(Date.parse(now) + ttlMinutes * 60_000).toISOString();
   const buildingInfo = resolveBuildingInput(
     state,
     input.building_id ?? null,
@@ -2576,6 +3274,8 @@ export function registerMockCommitteeFamily(
     event_id: DEFAULT_EVENT.id,
     family_id: familyId,
     channel: input.channel,
+    booking_status: totalAmount === 0 ? "CONFIRMED" : "BOOKED",
+    payment_deadline_at: paymentDeadlineIso,
     registration_status: "PENDING",
     payment_status: "UNPAID",
     total_amount: totalAmount,
@@ -2621,8 +3321,11 @@ export function registerMockCommitteeFamily(
 
   if (totalAmount > 0 && input.payment.amount > 0) {
     const paymentId = crypto.randomUUID();
+    const canInstantVerifyCash =
+      actor.role === "HISHAB" || actor.role === "SUPER_ADMIN";
     const isInstantConfirmed =
-      input.payment.method === "CASH" || input.payment.method === "SPONSORED";
+      input.payment.method === "SPONSORED" ||
+      (input.payment.method === "CASH" && canInstantVerifyCash);
     const paymentStatus = isInstantConfirmed
       ? "VERIFIED"
       : "PENDING_VERIFICATION";
@@ -2632,7 +3335,7 @@ export function registerMockCommitteeFamily(
       event_id: DEFAULT_EVENT.id,
       registration_id: registrationId,
       family_id: familyId,
-      method: input.payment.method,
+      method: providerKey === "BKASH" ? "BKASH" : input.payment.method,
       amount: input.payment.amount,
       sender_phone: input.payment.sender_phone ?? "",
       trx_id: normalizedTrx,
@@ -2646,6 +3349,9 @@ export function registerMockCommitteeFamily(
       collected_by_name: actor.name_bn,
       verified_by_name: isInstantConfirmed ? actor.name_bn : null,
       verified_at: isInstantConfirmed ? now : null,
+      payment_method_id: pmMaster?.id ?? null,
+      receiving_account_snapshot: receivingAcctSnapshot,
+      receiving_holder_snapshot: receivingHolderSnapshot,
       verification_history: [],
       notes: input.payment.notes || "",
       created_at: now,
@@ -2804,16 +3510,31 @@ export function recordMockPaymentOnRegistration(
   const family = state.families.find((f) => f.id === reg.family_id)!;
   const normalizedTrx = input.trx_id?.trim().toUpperCase() || "";
   const isDigital =
+    input.method === "BKASH" ||
     input.method === "BKASH_PRA" ||
     input.method === "NAGAD" ||
     input.method === "ROCKET" ||
     input.method === "BANK" ||
     input.method === "OTHER";
 
+  const pmMaster = resolvePaymentMethodMaster(state, input.method);
+  if (pmMaster && !pmMaster.is_active) {
+    throw new MockStoreError(
+      "PAYMENT_METHOD_INACTIVE",
+      `${pmMaster.name_bn} পেমেন্ট মাধ্যমটি বর্তমানে সক্রিয় নয়।`,
+      400
+    );
+  }
+  const receivingAcctSnapshot = pmMaster?.receiving_account_number?.trim() || "";
+  const receivingHolderSnapshot = pmMaster?.account_holder_name?.trim() || "";
+  const providerKey = getPaymentProviderKey(input.method);
+
   if (isDigital && normalizedTrx) {
     const duplicate = state.payments.some(
       (p) =>
-        p.method === input.method &&
+        getPaymentProviderKey(p.method) === providerKey &&
+        (p.receiving_account_snapshot || receivingAcctSnapshot) ===
+          receivingAcctSnapshot &&
         p.status !== "VOID" &&
         p.status !== "REJECTED" &&
         p.trx_id.trim().toUpperCase() === normalizedTrx
@@ -2829,6 +3550,7 @@ export function recordMockPaymentOnRegistration(
           module: "FINANCE",
           tracking_code: family.tracking_code,
           method: input.method,
+          receiving_account: receivingAcctSnapshot,
           trx_id: normalizedTrx,
         }
       );
@@ -2843,8 +3565,11 @@ export function recordMockPaymentOnRegistration(
 
   const now = new Date().toISOString();
   const paymentId = crypto.randomUUID();
+  const canInstantVerifyCash =
+    actor.role === "HISHAB" || actor.role === "SUPER_ADMIN";
   const isInstantConfirmed =
-    input.method === "CASH" || input.method === "SPONSORED";
+    input.method === "SPONSORED" ||
+    (input.method === "CASH" && canInstantVerifyCash);
   const receiptNo = generateMockReceiptNo(state, now);
 
   state.payments.push({
@@ -2852,7 +3577,7 @@ export function recordMockPaymentOnRegistration(
     event_id: DEFAULT_EVENT.id,
     registration_id: reg.id,
     family_id: reg.family_id,
-    method: input.method,
+    method: providerKey === "BKASH" ? "BKASH" : input.method,
     amount: input.amount,
     sender_phone: input.sender_phone ?? "",
     trx_id: normalizedTrx,
@@ -2866,6 +3591,9 @@ export function recordMockPaymentOnRegistration(
     collected_by_name: actor.name_bn,
     verified_by_name: isInstantConfirmed ? actor.name_bn : null,
     verified_at: isInstantConfirmed ? now : null,
+    payment_method_id: pmMaster?.id ?? null,
+    receiving_account_snapshot: receivingAcctSnapshot,
+    receiving_holder_snapshot: receivingHolderSnapshot,
     verification_history: [],
     notes: input.notes || "",
     created_at: now,
@@ -2951,6 +3679,8 @@ export function verifyMockPayment(
   }
 
   const normalizedTrx = payment.trx_id.trim().toUpperCase();
+  const providerKey = getPaymentProviderKey(payment.method);
+  const acctSnapshot = payment.receiving_account_snapshot || "";
   if (
     decision === "VERIFIED" &&
     normalizedTrx &&
@@ -2960,7 +3690,8 @@ export function verifyMockPayment(
     const dupVerified = state.payments.some(
       (other) =>
         other.id !== payment.id &&
-        other.method === payment.method &&
+        getPaymentProviderKey(other.method) === providerKey &&
+        (other.receiving_account_snapshot || "") === acctSnapshot &&
         other.status === "VERIFIED" &&
         other.trx_id.trim().toUpperCase() === normalizedTrx
     );
@@ -4576,6 +5307,11 @@ export function getMockPublicDigitalTicketByToken(
     food_preference: participant.food_preference,
     tshirt_size: participant.tshirt_size,
     channel: reg.channel,
+    canonical_channel: normalizeCanonicalChannel(reg.channel),
+    booking_status: deriveBookingStatus(state, reg),
+    payment_deadline_at: reg.payment_deadline_at ?? null,
+    expired_at: reg.expired_at ?? null,
+    expiry_reason: reg.expiry_reason ?? "",
     registration_status: reg.registration_status,
     payment_status: reg.payment_status,
     due_amount: reg.due_amount,
@@ -4686,6 +5422,11 @@ export function findMockTicketByCodeAndPhone(
     food_preference: participant.food_preference,
     tshirt_size: participant.tshirt_size,
     channel: reg.channel,
+    canonical_channel: normalizeCanonicalChannel(reg.channel),
+    booking_status: deriveBookingStatus(state, reg),
+    payment_deadline_at: reg.payment_deadline_at ?? null,
+    expired_at: reg.expired_at ?? null,
+    expiry_reason: reg.expiry_reason ?? "",
     registration_status: reg.registration_status,
     payment_status: reg.payment_status,
     due_amount: reg.due_amount,

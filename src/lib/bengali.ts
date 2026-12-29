@@ -1,4 +1,11 @@
-import type { PaymentMethod, PaymentStatus, RegistrationStatus } from "@/types/picnic";
+import type {
+  BookingStatus,
+  CanonicalRegistrationChannel,
+  PaymentMethod,
+  PaymentStatus,
+  RegistrationChannel,
+  RegistrationStatus,
+} from "@/types/picnic";
 
 const BN_TO_EN_DIGITS: Record<string, string> = {
   "০": "0",
@@ -118,15 +125,77 @@ export function getPaymentStatusLabelBn(status: PaymentStatus): string {
   return map[status] ?? status;
 }
 
-export function getPaymentMethodLabelBn(method: PaymentMethod): string {
-  const map: Record<PaymentMethod, string> = {
-    CASH: "নগদ (বুথে পরিশোধ)",
-    BKASH_PRA: "বিকাশ (PRA)",
-    NAGAD: "নগদ (মোবাইল ব্যাংকিং)",
+export function getPaymentMethodLabelBn(method: PaymentMethod | string): string {
+  const map: Record<string, string> = {
+    CASH: "ক্যাশ (Cash)",
+    BKASH: "বিকাশ (bKash)",
+    BKASH_PRA: "বিকাশ (bKash)",
+    NAGAD: "নগদ (Nagad)",
     ROCKET: "রকেট",
     BANK: "ব্যাংক ট্রান্সফার",
     OTHER: "অন্যান্য",
     SPONSORED: "স্পন্সরড",
   };
   return map[method] ?? method;
+}
+
+export function normalizeCanonicalChannel(
+  channel: RegistrationChannel | string | null | undefined
+): CanonicalRegistrationChannel {
+  const c = (channel || "ONLINE").toUpperCase();
+  if (c === "PAPERBOOK" || c === "OFFLINE_BOOK" || c === "OFFLINE_PREPRINTED") {
+    return "PAPERBOOK";
+  }
+  if (c === "COMMITTEE_BOOTH" || c === "BOOTH_DIGITAL" || c === "WALK_IN") {
+    return "COMMITTEE_BOOTH";
+  }
+  return "ONLINE";
+}
+
+export function getCanonicalChannelLabelBn(
+  channel: RegistrationChannel | string | null | undefined
+): string {
+  const canonical = normalizeCanonicalChannel(channel);
+  switch (canonical) {
+    case "ONLINE":
+      return "অনলাইন (Online)";
+    case "COMMITTEE_BOOTH":
+      return "কমিটি বুথ (Booth)";
+    case "PAPERBOOK":
+      return "পেপার বুক (Paperbook)";
+  }
+}
+
+export function getBookingStatusLabelBn(
+  status: BookingStatus | string | null | undefined
+): string {
+  switch ((status || "BOOKED").toUpperCase()) {
+    case "BOOKED":
+      return "বুকড (অপেক্ষমাণ পেমেন্ট)";
+    case "PENDING_VERIFICATION":
+      return "যাচাই অপেক্ষমাণ";
+    case "CONFIRMED":
+      return "নিশ্চিত (Confirmed)";
+    case "EXPIRED":
+      return "মেয়াদোত্তীর্ণ (Expired)";
+    case "CANCELLED":
+      return "বাতিল (Cancelled)";
+    default:
+      return String(status || "");
+  }
+}
+
+/** Formats an ISO/Date timestamp cleanly in Asia/Dhaka Bengali date+time format. */
+export function formatDhakaDateTimeBn(iso: string | null | undefined): string {
+  if (!iso) return "—";
+  const dt = new Date(iso);
+  if (Number.isNaN(dt.getTime())) return "—";
+  return new Intl.DateTimeFormat("bn-BD", {
+    timeZone: "Asia/Dhaka",
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  }).format(dt);
 }

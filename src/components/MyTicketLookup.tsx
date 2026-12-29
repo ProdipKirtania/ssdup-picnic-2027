@@ -30,6 +30,7 @@ import {
 } from "@/lib/bengali";
 import { downloadDigitalTicketPdf } from "@/lib/ticket-pdf";
 import { buildTicketPublicPath, getPaymentBadgeMeta } from "@/lib/ticket-url";
+import type { PaymentMethodMasterRecord } from "@/types/picnic";
 import type { PublicTicketSearchResult } from "@/types/ticket";
 
 interface MyTicketLookupProps {
@@ -97,6 +98,16 @@ export function MyTicketLookup({
   const [cameraOpen, setCameraOpen] = useState(false);
   const [cameraStatus, setCameraStatus] = useState<string | null>(null);
   const [manualQrInput, setManualQrInput] = useState("");
+  const [activeMfsMethods, setActiveMfsMethods] = useState<
+    PaymentMethodMasterRecord[]
+  >([]);
+  const [payMethodCode, setPayMethodCode] = useState<"BKASH" | "NAGAD">("BKASH");
+  const [paySenderPhone, setPaySenderPhone] = useState("");
+  const [payTrxId, setPayTrxId] = useState("");
+  const [payAmount, setPayAmount] = useState("");
+  const [payBusy, setPayBusy] = useState(false);
+  const [payError, setPayError] = useState<string | null>(null);
+  const [paySuccessMsg, setPaySuccessMsg] = useState<string | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -117,6 +128,19 @@ export function MyTicketLookup({
   }
 
   useEffect(() => {
+    fetch("/api/v1/payment-methods")
+      .then((r) => r.json())
+      .then((d) => {
+        const list = (d?.payment_methods || []) as PaymentMethodMasterRecord[];
+        const mfs = list.filter(
+          (pm) => pm.payment_type === "MFS" && pm.is_active && pm.receiving_account_number
+        );
+        setActiveMfsMethods(mfs);
+        if (mfs.length > 0) {
+          setPayMethodCode(mfs[0].code === "NAGAD" ? "NAGAD" : "BKASH");
+        }
+      })
+      .catch(() => null);
     return () => {
       if (scanTimerRef.current !== null) {
         window.clearInterval(scanTimerRef.current);
@@ -676,14 +700,146 @@ export function MyTicketLookup({
             )}
 
           {result.display_state === "ASSIGNMENT_PENDING" && (
-            <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-xs text-amber-950 print:hidden">
-              <p className="font-bold">
-                অপেক্ষমাণ তথ্য: {result.participant_name} • মোট ফি:{" "}
-                {formatBdt(result.fee_snapshot, true)}
-              </p>
-              <p className="mt-1">
-                পেমেন্ট যাচাই সম্পন্ন হলেই এই টিকিটের চূড়ান্ত QR কোড ও ডাউনলোড লিংক সক্রিয় হয়ে যাবে।
-              </p>
+            <div className="space-y-4 rounded-2xl border border-amber-200 bg-amber-50 p-4 text-xs text-amber-950 print:hidden">
+              <div>
+                <p className="font-bold">
+                  অপেক্ষমাণ তথ্য: {result.participant_name} • বকেয়া / ফি:{" "}
+                  {formatBdt(result.due_amount || result.fee_snapshot, true)}
+                </p>
+                <p className="mt-1">
+                  {result.payment_status === "PENDING_VERIFICATION"
+                    ? "আপনার পেমেন্টের তথ্য জমা হয়েছে। কোষাধ্যক্ষের যাচাই সম্পন্ন হলে পেমেন্ট ও QR টিকিট নিশ্চিত হবে।"
+                    : "বুকিং নিশ্চিত রাখতে নির্ধারিত ৪৮ ঘণ্টার মধ্যে নিচে বিকাশ/নগদ TrxID জমা দিন অথবা কমিটির বুথে নগদ পরিশোধ করুন।"}
+                </p>
+              </div>
+
+              {(result.payment_status === "UNPAID" ||
+                result.payment_status === "REJECTED" ||
+                result.payment_status === "PARTIAL") &&
+                activeMfsMethods.length > 0 && (
+                  <form
+                    onSubmit={async (e) => {
+                      e.preventDefault();
+                      setPayBusy(true);
+                      setPayError(null);
+                      setPaySuccessMsg(null);
+                      try {
+                        const res = await fetch("/api/v1/registrations/pay-later", {
+                          method: "POST",
+                          headers: { "Content-Type": "application/json" },
+                          body: JSON.stringify({
+                            booking_ref: result.ticket_id,
+                            mobile: normalizeBdPhone(mobile) || paySenderPhone,
+                            method: payMethodCode,
+                            amount: Number.parseInt(
+                              payAmount || String(result.due_amount || result.fee_snapshot || 0),
+                              10
+                            ),
+                            sender_phone: paySenderPhone,
+                            trx_id: payTrxId,
+                          }),
+                        });
+                        const data = await res.json();
+                        if (!res.ok) {
+                          setPayError(data?.message_bn || "পেমেন্ট জমা দেওয়া যায়নি।");
+                          return;
+                        }
+                        setPaySuccessMsg(data.message_bn);
+                        setPayTrxId("");
+                        setResult((prev) =>
+                          prev
+                            ? {
+                                ...prev,
+                                payment_status: "PENDING_VERIFICATION",
+                                status_label_bn: "পেমেন্ট যাচাই অপেক্ষমাণ",
+                              }
+                            : prev
+                        );
+                      } catch {
+                        setPayError("নেটওয়ার্ক ত্রুটি হয়েছে।");
+                      } finally {
+                        setPayBusy(false);
+                      }
+                    }}
+                    className="space-y-3 rounded-xl border border-[#286B50]/25 bg-white p-3.5 text-[#26352D]"
+                  >
+                    <p className="text-sm font-bold text-[#286B50]">
+                      বকেয়া পেমেন্ট (TrxID) জমা দিন
+                    </p>
+                    <div className="flex flex-wrap gap-2">
+                      {activeMfsMethods.map((pm) => (
+                        <button
+                          key={pm.id}
+                          type="button"
+                          onClick={() =>
+                            setPayMethodCode(pm.code === "NAGAD" ? "NAGAD" : "BKASH")
+                          }
+                          className={`min-h-[40px] rounded-xl border px-3 text-xs font-bold ${
+                            payMethodCode === pm.code
+                              ? "border-[#286B50] bg-[#286B50] text-white"
+                              : "border-slate-300 bg-[#FFF8E9]"
+                          }`}
+                        >
+                          {pm.name_bn} ({pm.receiving_account_number})
+                        </button>
+                      ))}
+                    </div>
+                    {(() => {
+                      const activePm = activeMfsMethods.find(
+                        (m) => m.code === payMethodCode
+                      );
+                      if (!activePm) return null;
+                      return (
+                        <div className="rounded-lg bg-[#DFF0E3]/45 p-2.5 text-xs">
+                          প্রাপক নম্বর:{" "}
+                          <strong className="font-mono">
+                            {activePm.receiving_account_number}
+                          </strong>{" "}
+                          ({activePm.account_holder_name})
+                        </div>
+                      );
+                    })()}
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                      <input
+                        type="tel"
+                        required
+                        value={paySenderPhone}
+                        onChange={(e) => setPaySenderPhone(e.target.value)}
+                        placeholder="প্রেরকের নম্বর (017...)"
+                        className="min-h-[42px] rounded-xl border border-slate-300 px-3 text-xs"
+                      />
+                      <input
+                        type="text"
+                        required
+                        value={payTrxId}
+                        onChange={(e) => setPayTrxId(e.target.value)}
+                        placeholder="TrxID লিখুন"
+                        className="min-h-[42px] rounded-xl border border-slate-300 px-3 font-mono text-xs uppercase"
+                      />
+                      <input
+                        type="number"
+                        required
+                        value={payAmount || String(result.due_amount || result.fee_snapshot || "")}
+                        onChange={(e) => setPayAmount(e.target.value)}
+                        placeholder="টাকার পরিমাণ"
+                        className="min-h-[42px] rounded-xl border border-slate-300 px-3 text-xs"
+                      />
+                    </div>
+                    {payError && (
+                      <p className="text-xs font-bold text-[#B91C1C]">{payError}</p>
+                    )}
+                    {paySuccessMsg && (
+                      <p className="text-xs font-bold text-[#286B50]">{paySuccessMsg}</p>
+                    )}
+                    <button
+                      type="submit"
+                      disabled={payBusy}
+                      className="inline-flex min-h-[42px] items-center justify-center rounded-xl bg-[#286B50] px-4 text-xs font-bold text-white hover:bg-[#1E533E] disabled:opacity-60"
+                    >
+                      {payBusy ? "জমা হচ্ছে..." : "পেমেন্ট তথ্য জমা দিন"}
+                    </button>
+                  </form>
+                )}
             </div>
           )}
 

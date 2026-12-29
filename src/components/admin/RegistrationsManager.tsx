@@ -22,7 +22,10 @@ import {
 } from "lucide-react";
 import {
   formatBdt,
+  formatDhakaDateTimeBn,
   formatSerialBn,
+  getBookingStatusLabelBn,
+  getCanonicalChannelLabelBn,
   getPaymentMethodLabelBn,
   getPaymentStatusLabelBn,
   getRegistrationStatusLabelBn,
@@ -65,13 +68,6 @@ interface RegistrationsManagerProps {
   canEnterPayment: boolean;
   canSeeFinance: boolean;
 }
-
-const CHANNEL_LABELS: Record<string, string> = {
-  ONLINE_SELF: "অনলাইন",
-  BOOTH_DIGITAL: "ডিজিটাল বুথ",
-  WALK_IN: "ওয়াক-ইন",
-  OFFLINE_BOOK: "পেপার বুক",
-};
 
 export function RegistrationsManager({
   canEditRegistration,
@@ -431,7 +427,7 @@ export function RegistrationsManager({
                 reg.primary_phone,
                 p.age_category_label_bn,
                 p.food_preference,
-                CHANNEL_LABELS[reg.channel] || reg.channel,
+                getCanonicalChannelLabelBn(reg.channel),
                 getRegistrationStatusLabelBn(reg.registration_status),
                 getPaymentStatusLabelBn(reg.payment_status),
                 reg.total_amount,
@@ -446,7 +442,7 @@ export function RegistrationsManager({
                 reg.primary_phone,
                 p.age_category_label_bn,
                 p.food_preference,
-                CHANNEL_LABELS[reg.channel] || reg.channel,
+                getCanonicalChannelLabelBn(reg.channel),
                 getRegistrationStatusLabelBn(reg.registration_status),
               ]
         );
@@ -609,10 +605,9 @@ export function RegistrationsManager({
           className="min-h-[44px] rounded-xl border border-slate-300 bg-white px-3 text-base text-slate-900"
         >
           <option value="ALL">সকল চ্যানেল</option>
-          <option value="ONLINE_SELF">অনলাইন সেলফ</option>
-          <option value="BOOTH_DIGITAL">ডিজিটাল বুথ</option>
-          <option value="WALK_IN">ওয়াক-ইন</option>
-          <option value="OFFLINE_BOOK">পেপার বুক</option>
+          <option value="ONLINE">অনলাইন (Online)</option>
+          <option value="COMMITTEE_BOOTH">কমিটি বুথ (Booth)</option>
+          <option value="PAPERBOOK">পেপার বুক (Paperbook)</option>
         </select>
 
         <select
@@ -621,8 +616,13 @@ export function RegistrationsManager({
           aria-label="স্ট্যাটাস ফিল্টার"
           className="min-h-[44px] rounded-xl border border-slate-300 bg-white px-3 text-base text-slate-900"
         >
-          <option value="ALL">সকল অবস্থা</option>
-          <option value="PENDING">যাচাইয়ের অপেক্ষায়</option>
+          <option value="ALL">সকল বুকিং অবস্থা</option>
+          <option value="BOOKED">বুকড (অপেক্ষমাণ পেমেন্ট)</option>
+          <option value="PENDING_VERIFICATION">পেমেন্ট যাচাই অপেক্ষমাণ</option>
+          <option value="CONFIRMED">নিশ্চিত (Confirmed)</option>
+          <option value="EXPIRED">মেয়াদোত্তীর্ণ (Expired)</option>
+          <option value="CANCELLED">বাতিল (Cancelled / Void)</option>
+          <option value="PENDING">পেন্ডিং (লিগ্যাসি)</option>
           <option value="CONFIRMED">নিশ্চিত</option>
           <option value="REJECTED">বাতিল</option>
           <option value="VOID">ভয়েড</option>
@@ -687,6 +687,63 @@ export function RegistrationsManager({
         );
       })()}
 
+      {/* Central Admin Booking Summary Strip */}
+      <section className="grid grid-cols-2 gap-2.5 sm:grid-cols-5">
+        <div className="rounded-2xl border border-amber-200 bg-[#FFF8E9] p-3">
+          <p className="text-[11px] font-bold text-amber-900">বুকড / বাকি (Booked)</p>
+          <p className="mt-1 text-lg font-bold text-amber-950">
+            {toBengaliDigits(
+              items.filter((r) => (r.booking_status || "BOOKED") === "BOOKED").length
+            )}{" "}
+            অর্ডার
+          </p>
+        </div>
+        <div className="rounded-2xl border border-blue-200 bg-blue-50/70 p-3">
+          <p className="text-[11px] font-bold text-[#1E3A8A]">যাচাই অপেক্ষমাণ</p>
+          <p className="mt-1 text-lg font-bold text-[#1E3A8A]">
+            {toBengaliDigits(
+              items.filter((r) => r.booking_status === "PENDING_VERIFICATION").length
+            )}{" "}
+            অর্ডার
+          </p>
+        </div>
+        <div className="rounded-2xl border border-emerald-200 bg-[#DFF0E3]/60 p-3">
+          <p className="text-[11px] font-bold text-[#286B50]">নিশ্চিত (Confirmed)</p>
+          <p className="mt-1 text-lg font-bold text-[#286B50]">
+            {toBengaliDigits(
+              items.filter((r) => r.booking_status === "CONFIRMED").length
+            )}{" "}
+            অর্ডার
+          </p>
+        </div>
+        <div className="rounded-2xl border border-red-200 bg-red-50/60 p-3">
+          <p className="text-[11px] font-bold text-[#B91C1C]">মেয়াদোত্তীর্ণ (Expired)</p>
+          <p className="mt-1 text-lg font-bold text-[#B91C1C]">
+            {toBengaliDigits(
+              items.filter((r) => r.booking_status === "EXPIRED").length
+            )}{" "}
+            অর্ডার
+          </p>
+        </div>
+        {canSeeFinance && (
+          <div className="col-span-2 rounded-2xl border border-slate-200 bg-white p-3 sm:col-span-1">
+            <p className="text-[11px] font-bold text-slate-600">বকেয়া প্রাপ্য (Receivable)</p>
+            <p className="mt-1 text-lg font-bold text-[#B91C1C]">
+              {formatBdt(
+                items
+                  .filter(
+                    (r) =>
+                      r.booking_status !== "EXPIRED" &&
+                      r.booking_status !== "CANCELLED" &&
+                      r.registration_status !== "VOID"
+                  )
+                  .reduce((s, r) => s + r.due_amount, 0)
+              )}
+            </p>
+          </div>
+        )}
+      </section>
+
       {error && (
         <div
           role="alert"
@@ -719,7 +776,7 @@ export function RegistrationsManager({
                       {reg.tracking_code}
                     </span>
                     <span className="rounded-md bg-slate-100 px-2 py-0.5 text-xs font-semibold text-slate-700">
-                      {CHANNEL_LABELS[reg.channel] || reg.channel}
+                      {getCanonicalChannelLabelBn(reg.channel)}
                     </span>
                     <span className="inline-flex items-center gap-1 rounded-md bg-[#DFF0E3] px-2 py-0.5 text-xs font-bold text-[#286B50]">
                       <Building2 className="h-3 w-3 shrink-0" />
@@ -729,12 +786,27 @@ export function RegistrationsManager({
                   <p className="mt-1 text-xs text-slate-600">
                     ফোন: {reg.primary_phone} • সদস্য:{" "}
                     {toBengaliDigits(reg.participants.length)} জন
+                    {reg.payment_deadline_at &&
+                    (reg.booking_status === "BOOKED" ||
+                      reg.booking_status === "PENDING_VERIFICATION")
+                      ? ` • শেষ সময়: ${formatDhakaDateTimeBn(reg.payment_deadline_at)}`
+                      : ""}
                   </p>
                 </div>
 
                 <div className="flex flex-wrap gap-1.5">
-                  <span className="rounded-full bg-blue-50 px-2.5 py-1 text-xs font-bold text-[#1E3A8A]">
-                    {getRegistrationStatusLabelBn(reg.registration_status)}
+                  <span
+                    className={`rounded-full px-2.5 py-1 text-xs font-bold ${
+                      reg.booking_status === "EXPIRED"
+                        ? "bg-red-100 text-red-900"
+                        : reg.booking_status === "CONFIRMED"
+                          ? "bg-[#DFF0E3] text-[#286B50]"
+                          : "bg-blue-50 text-[#1E3A8A]"
+                    }`}
+                  >
+                    {reg.booking_status
+                      ? getBookingStatusLabelBn(reg.booking_status)
+                      : getRegistrationStatusLabelBn(reg.registration_status)}
                   </span>
                   {canSeeFinance && (
                     <span className="rounded-full bg-amber-50 px-2.5 py-1 text-xs font-bold text-[#D97706]">

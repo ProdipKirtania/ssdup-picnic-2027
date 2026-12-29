@@ -14,6 +14,7 @@ import {
   createMockDonation,
   createMockExpense,
   createMockOtherIncome,
+  createMockPaymentMethod,
   createMockSponsorship,
   createMockTicketBook,
   decideMockCashHandover,
@@ -29,6 +30,7 @@ import {
   listMockExpenseCategories,
   listMockExpenses,
   listMockOtherIncomes,
+  listMockPaymentMethods,
   listMockPayments,
   listMockSponsorships,
   MockStoreError,
@@ -37,8 +39,10 @@ import {
   registerMockCommitteeFamily,
   removeMockGalleryItem,
   reverseOrVoidMockPayment,
+  sweepMockExpiredBookings,
   updateMockFinancialSettings,
   updateMockHeroCover,
+  updateMockPaymentMethod,
   updateMockRegistrationStatus,
   upsertMockExpenseCategory,
   verifyMockDonation,
@@ -51,6 +55,7 @@ import {
   voidMockPaperSerial,
   voidMockSponsorship,
 } from "@/lib/mock/store";
+import { normalizeCanonicalChannel } from "@/lib/bengali";
 import {
   sbAddGalleryItem,
   sbAddSponsorshipPayment,
@@ -733,11 +738,14 @@ export async function removeGalleryItem(
 }
 
 const CHANNEL_LABEL_BN: Record<string, string> = {
-  ONLINE_SELF: "অনলাইন সেলফ",
-  BOOTH_DIGITAL: "ডিজিটাল বুথ",
-  WALK_IN: "ওয়াক-ইন",
-  OFFLINE_PREPRINTED: "প্রি-প্রিন্টেড পেপারবুক",
-  OFFLINE_BOOK: "পেপার বুক (লিগ্যাসি)",
+  ONLINE: "অনলাইন (Online)",
+  COMMITTEE_BOOTH: "কমিটি বুথ (Booth)",
+  PAPERBOOK: "পেপার বুক (Paperbook)",
+  ONLINE_SELF: "অনলাইন (Online)",
+  BOOTH_DIGITAL: "কমিটি বুথ (Booth)",
+  WALK_IN: "কমিটি বুথ (Booth)",
+  OFFLINE_PREPRINTED: "পেপার বুক (Paperbook)",
+  OFFLINE_BOOK: "পেপার বুক (Paperbook)",
 };
 
 export async function getFinanceAnalytics(
@@ -827,7 +835,7 @@ export async function getFinanceAnalytics(
 
   for (const it of filteredIncomeItems) {
     const amt = Number(it.amount || 0);
-    if (it.method === "BKASH_PRA") bkashCollected += amt;
+    if (it.method === "BKASH" || it.method === "BKASH_PRA") bkashCollected += amt;
     else if (it.method === "NAGAD") nagadCollected += amt;
     else if (it.method === "CASH") cashCollected += amt;
     else bankOtherCollected += amt;
@@ -935,7 +943,7 @@ export async function getFinanceAnalytics(
     }
   >();
   for (const r of activeRegs) {
-    const ch = r.channel || "ONLINE_SELF";
+    const ch = normalizeCanonicalChannel(r.channel);
     const cur = chanMap.get(ch) || {
       ticket_count: 0,
       family_count: 0,
@@ -1001,9 +1009,11 @@ export async function getFinanceAnalytics(
   return {
     filters: { from, to, method, category },
     kpis: {
+      total_booked_amount: fin?.total_booked_amount ?? fin?.total_ticket_expected ?? 0,
       total_ticket_expected: fin?.total_ticket_expected || 0,
       total_ticket_collected: filteredTicketCollected,
       total_ticket_due: fin?.total_ticket_due || 0,
+      expired_booking_amount: fin?.total_expired_amount || 0,
       bkash_collected: bkashCollected,
       nagad_collected: nagadCollected,
       cash_collected: cashCollected,
@@ -1022,6 +1032,7 @@ export async function getFinanceAnalytics(
         0
       ),
       pending_payments_count: pendingPays.length,
+      overdue_verification_count: fin?.overdue_verification_count || 0,
       cash_in_hand: totalCashInHand,
       cash_awaiting_handover: totalCashAwaitingHandover,
       mfs_bank_balance: mfsBankBalance,
@@ -1057,4 +1068,112 @@ export async function recordSystemAuditEvent(
     entity_id: entityId,
     details: { ...details, actor_name: actor.name || actor.type },
   });
+}
+
+export async function sweepExpiredBookings(): Promise<{
+  released_count: number;
+  expired_registration_ids: string[];
+}> {
+  const supabase = getSupabaseServerClient();
+  if (!supabase) {
+    return sweepMockExpiredBookings();
+  }
+  const eventId = await getActiveEventIdFromSupabase(supabase);
+  const { data, error } = await supabase.rpc(
+    "sweep_expired_ticket_reservations",
+    { p_event_id: eventId }
+  );
+  if (error) throw error;
+  return {
+    released_count: Number(data || 0),
+    expired_registration_ids: [],
+  };
+}
+
+export async function listPaymentMethods(includeInactive = false) {
+  const supabase = getSupabaseServerClient();
+  if (!supabase) {
+    return listMockPaymentMethods(includeInactive);
+  }
+  const eventId = await getActiveEventIdFromSupabase(supabase);
+  let q = supabase
+    .from("payment_methods")
+    .select("*")
+    .eq("event_id", eventId)
+    .order("display_order", { ascending: true });
+  if (!includeInactive) {
+    q = q.eq("is_active", true);
+  }
+  const { data, error } = await q;
+  if (error) throw error;
+  return data || [];
+}
+
+export async function createPaymentMethod(
+  actor: AdminSessionUser,
+  input: Parameters<typeof createMockPaymentMethod>[1]
+) {
+  const supabase = getSupabaseServerClient();
+  if (!supabase) {
+    return createMockPaymentMethod(actor, input);
+  }
+  const eventId = await getActiveEventIdFromSupabase(supabase);
+  const { data, error } = await supabase
+    .from("payment_methods")
+    .insert({
+      event_id: eventId,
+      code: input.code.trim().toUpperCase(),
+      name_bn: input.name_bn.trim(),
+      payment_type: input.payment_type,
+      provider_name: input.provider_name.trim(),
+      receiving_account_number: input.receiving_account_number.trim(),
+      account_holder_name: input.account_holder_name.trim(),
+      account_type: input.account_type.trim(),
+      instructions_bn: input.instructions_bn.trim(),
+      is_active: input.is_active,
+      display_order: input.display_order,
+      created_by_name: actor.name_bn,
+      updated_by_name: actor.name_bn,
+    })
+    .select("*")
+    .single();
+  if (error) throw error;
+  return data;
+}
+
+export async function updatePaymentMethod(
+  actor: AdminSessionUser,
+  input: Parameters<typeof updateMockPaymentMethod>[1]
+) {
+  const supabase = getSupabaseServerClient();
+  if (!supabase) {
+    return updateMockPaymentMethod(actor, input);
+  }
+  const patch: Record<string, unknown> = {
+    updated_by_name: actor.name_bn,
+    updated_at: new Date().toISOString(),
+  };
+  if (input.name_bn !== undefined) patch.name_bn = input.name_bn.trim();
+  if (input.payment_type !== undefined) patch.payment_type = input.payment_type;
+  if (input.provider_name !== undefined)
+    patch.provider_name = input.provider_name.trim();
+  if (input.receiving_account_number !== undefined)
+    patch.receiving_account_number = input.receiving_account_number.trim();
+  if (input.account_holder_name !== undefined)
+    patch.account_holder_name = input.account_holder_name.trim();
+  if (input.account_type !== undefined)
+    patch.account_type = input.account_type.trim();
+  if (input.instructions_bn !== undefined)
+    patch.instructions_bn = input.instructions_bn.trim();
+  if (input.is_active !== undefined) patch.is_active = input.is_active;
+  if (input.display_order !== undefined) patch.display_order = input.display_order;
+
+  const { data, error } = await supabase
+    .from("payment_methods")
+    .update(patch)
+    .eq("id", input.id)
+    .select("*")
+    .single();
+  if (error) throw error;
+  return data;
 }

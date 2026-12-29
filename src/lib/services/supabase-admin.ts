@@ -203,6 +203,9 @@ export async function sbGetAdminDashboard(
   }
 
   const channelBreakdown: AdminDashboardSummary["channel_breakdown"] = {
+    ONLINE: 0,
+    COMMITTEE_BOOTH: 0,
+    PAPERBOOK: 0,
     ONLINE_SELF: 0,
     BOOTH_DIGITAL: 0,
     WALK_IN: 0,
@@ -341,6 +344,9 @@ export async function sbGetAdminDashboard(
     channel_breakdown: includeOps
       ? channelBreakdown
       : {
+          ONLINE: 0,
+          COMMITTEE_BOOTH: 0,
+          PAPERBOOK: 0,
           ONLINE_SELF: 0,
           BOOTH_DIGITAL: 0,
           WALK_IN: 0,
@@ -594,7 +600,7 @@ export async function sbRegisterCommitteeFamily(
   supabase: SupabaseClient,
   actor: AdminSessionUser,
   input: {
-    channel: "BOOTH_DIGITAL" | "WALK_IN" | "OFFLINE_BOOK" | "OFFLINE_PREPRINTED";
+    channel: RegistrationChannel;
     building_id?: string | null;
     custom_building_name?: string;
     members: RegistrationMemberInput[];

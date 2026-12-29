@@ -13,6 +13,7 @@ export const tShirtSizeSchema = z.enum(["S", "M", "L", "XL", "XXL", "NONE"]);
 
 export const paymentMethodSchema = z.enum([
   "CASH",
+  "BKASH",
   "BKASH_PRA",
   "NAGAD",
   "ROCKET",
@@ -102,7 +103,13 @@ export const registrationPaymentSchema = z
       ),
   })
   .superRefine((data, ctx) => {
-    const isDigital = data.method === "BKASH_PRA" || data.method === "NAGAD" || data.method === "ROCKET" || data.method === "BANK" || data.method === "OTHER";
+    const isDigital =
+      data.method === "BKASH" ||
+      data.method === "BKASH_PRA" ||
+      data.method === "NAGAD" ||
+      data.method === "ROCKET" ||
+      data.method === "BANK" ||
+      data.method === "OTHER";
     if (isDigital && data.amount > 0) {
       if (!data.sender_phone || !isValidBdPhone(data.sender_phone)) {
         ctx.addIssue({
@@ -143,6 +150,50 @@ export const registrationSubmitSchema = z.object({
     .max(20, "একবারে সর্বোচ্চ ২০ জন সদস্য নিবন্ধন করা যাবে"),
   payment: registrationPaymentSchema,
   allow_duplicate_phone: z.boolean().optional().default(false),
+});
+
+export const payLaterSubmitSchema = z.object({
+  booking_ref: z.string().trim().min(4, "Booking ID অথবা Ticket ID দিন").max(40),
+  mobile: z
+    .string()
+    .trim()
+    .min(1, "নিবন্ধিত মোবাইল নম্বর দিন")
+    .transform((val) => normalizeBdPhone(val))
+    .refine((val) => isValidBdPhone(val), {
+      message: "সঠিক ১১ সংখ্যার মোবাইল নম্বর দিন (017XXXXXXXX)",
+    }),
+  method: z.enum(["BKASH", "BKASH_PRA", "NAGAD"]),
+  amount: z.number().int("টাকার পরিমাণ পূর্ণসংখ্যায় হতে হবে").positive("সঠিক টাকার পরিমাণ দিন"),
+  sender_phone: z
+    .string()
+    .transform((val) => normalizeBdPhone(val))
+    .refine((val) => isValidBdPhone(val), {
+      message: "যে নম্বর থেকে টাকা পাঠানো হয়েছে সেই ১১ সংখ্যার নম্বর দিন",
+    }),
+  trx_id: z
+    .string()
+    .transform((val) => normalizeDigits(val).trim().toUpperCase())
+    .refine((val) => val.length >= 4, {
+      message: "সঠিক ট্রানজেকশন আইডি (TrxID) লিখুন",
+    }),
+  payment_date: z.string().trim().max(20).optional().default(""),
+  payment_reference: z.string().trim().max(120).optional().default(""),
+  screenshot_url: z
+    .string()
+    .trim()
+    .max(500)
+    .nullable()
+    .optional()
+    .refine(
+      (val) => {
+        if (!val) return true;
+        return (
+          val.startsWith("/api/v1/payments/screenshots/") ||
+          val.startsWith("https://")
+        );
+      },
+      { message: "অবৈধ পেমেন্ট স্ক্রিনশট URL।" }
+    ),
 });
 
 export const ticketSearchSchema = z.object({

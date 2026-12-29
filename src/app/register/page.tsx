@@ -6,15 +6,19 @@ import { SiteHeader } from "@/components/SiteHeader";
 import { getOrganizerLogoSrc } from "@/lib/assets";
 import { toBengaliDigits } from "@/lib/bengali";
 import { getActiveBuildings } from "@/lib/services/building-service";
-import { getPublicEventSummary } from "@/lib/services/picnic-service";
+import {
+  getPublicEventSummary,
+  getPublicPaymentMethods,
+} from "@/lib/services/picnic-service";
 
 export const dynamic = "force-dynamic";
 
 export default async function RegisterPage() {
   const logoSrc = getOrganizerLogoSrc();
-  const [summary, buildings] = await Promise.all([
+  const [summary, buildings, paymentMethods] = await Promise.all([
     getPublicEventSummary(),
     getActiveBuildings(),
+    getPublicPaymentMethods(),
   ]);
   const { event, settings, fee_structures, stats } = summary;
 
@@ -73,6 +77,7 @@ export default async function RegisterPage() {
           settings={settings}
           feeTiers={fee_structures}
           buildings={buildings}
+          paymentMethods={paymentMethods}
         />
       </main>
 

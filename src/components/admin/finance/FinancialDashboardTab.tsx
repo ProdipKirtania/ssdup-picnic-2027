@@ -194,7 +194,8 @@ export function FinancialDashboardTab({ logoSrc }: FinancialDashboardTabProps) {
           >
             <option value="ALL">সব মাধ্যম</option>
             <option value="CASH">নগদ (CASH)</option>
-            <option value="BKASH_PRA">বিকাশ (bKash)</option>
+            <option value="BKASH">বিকাশ (bKash)</option>
+            <option value="BKASH_PRA">বিকাশ (লিগ্যাসি PRA)</option>
             <option value="NAGAD">নগদ (Nagad)</option>
             <option value="BANK">ব্যাংক</option>
           </select>
@@ -227,10 +228,26 @@ export function FinancialDashboardTab({ logoSrc }: FinancialDashboardTabProps) {
       {k && (
         <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4 lg:grid-cols-5">
           <div className="rounded-2xl border border-slate-200 bg-white p-3">
-            <p className="text-[11px] font-semibold text-slate-600">প্রত্যাশিত টিকিট আয়</p>
+            <p className="text-[11px] font-semibold text-slate-600">প্রত্যাশিত / বুকড টিকিট আয়</p>
             <p className="mt-1 text-base font-bold text-slate-900">
               {formatBdt(k.total_ticket_expected)}
             </p>
+            {typeof k.total_booked_amount === "number" && (
+              <p className="text-[10px] text-slate-500">
+                সর্বমোট বুকড: {formatBdt(k.total_booked_amount)}
+              </p>
+            )}
+          </div>
+          <div className="rounded-2xl border border-amber-200 bg-amber-50/45 p-3">
+            <p className="text-[11px] font-semibold text-amber-900">বকেয়া প্রাপ্য (Receivable)</p>
+            <p className="mt-1 text-base font-bold text-amber-800">
+              {formatBdt(k.total_ticket_due)}
+            </p>
+            {typeof k.expired_booking_amount === "number" && k.expired_booking_amount > 0 && (
+              <p className="text-[10px] text-slate-600">
+                মেয়াদোত্তীর্ণ বন্ধ: {formatBdt(k.expired_booking_amount)}
+              </p>
+            )}
           </div>
           <div className="rounded-2xl border border-emerald-200 bg-emerald-50/70 p-3">
             <p className="text-[11px] font-semibold text-emerald-900">যাচাইকৃত টিকিট আয়</p>

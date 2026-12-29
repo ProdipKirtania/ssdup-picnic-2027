@@ -64,7 +64,8 @@ export async function POST(req: NextRequest) {
     }
 
     if (
-      parsed.data.channel === "OFFLINE_BOOK" &&
+      (parsed.data.channel === "OFFLINE_BOOK" ||
+        parsed.data.channel === "PAPERBOOK") &&
       !hasPermission(user, "PAPER_BOOK")
     ) {
       return NextResponse.json(
