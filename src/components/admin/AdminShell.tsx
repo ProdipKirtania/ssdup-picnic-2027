@@ -237,20 +237,27 @@ export function AdminShell({
               <span>মেনু</span>
             </button>
 
-            <Link
-              href="/admin"
-              className="flex min-h-[44px] min-w-0 items-center gap-2.5"
-            >
-              <OrganizerLogo src={logoSrc} size={38} />
-              <div className="min-w-0">
+            <div className="flex min-w-0 items-center gap-2.5">
+              <Link
+                href="/"
+                title="ল্যান্ডিং পেজে ফিরে যান"
+                aria-label="ল্যান্ডিং পেজে ফিরে যান"
+                className="inline-flex shrink-0 items-center rounded-full transition-transform hover:scale-105"
+              >
+                <OrganizerLogo src={logoSrc} size={38} />
+              </Link>
+              <Link
+                href="/admin"
+                className="flex min-h-[44px] min-w-0 flex-col justify-center"
+              >
                 <p className="truncate text-sm font-bold text-amber-300">
                   SSDuP পরিচালনা প্যানেল
                 </p>
                 <p className="truncate text-xs text-blue-100">
                   {user.name_bn} • {getRoleLabelBn(user.role)}
                 </p>
-              </div>
-            </Link>
+              </Link>
+            </div>
           </div>
 
           <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">

@@ -5436,95 +5436,442 @@ export function listMockAuditLogs(limit = 100): AuditLogRecord[] {
 // PHASE 3 TICKETS, QR VERIFICATION, REVOCATION & A4 PRINT ENGINE
 // ============================================================================
 
-export function verifyMockQrToken(rawToken: string): QrVerificationResult {
-  const state = loadState();
-  const trimmed = extractQrTokenFromInput(rawToken);
-  if (!trimmed) {
+function classifyMockReservedState(
+  state: MockDbState,
+  reg: MockDbState["registrations"][number] | undefined
+): "BOOKED" | "PAYMENT_PENDING" {
+  if (!reg) return "BOOKED";
+  const bookingSt = deriveBookingStatus(state, reg);
+  if (
+    reg.payment_status === "PENDING_VERIFICATION" ||
+    reg.payment_status === "PARTIAL" ||
+    reg.payment_status === "REJECTED" ||
+    bookingSt === "PENDING_VERIFICATION" ||
+    (reg.payment_status === "UNPAID" &&
+      Boolean(reg.payment_deadline_at) &&
+      normalizeCanonicalChannel(reg.channel) === "ONLINE")
+  ) {
+    return "PAYMENT_PENDING";
+  }
+  return "BOOKED";
+}
+
+function buildMockPublicTicketDataForSlot(
+  state: MockDbState,
+  invSlot: MockDbState["ticketInventory"][number],
+  options: { ownerVerified: boolean }
+): PublicDigitalTicketData {
+  if (invSlot.inventory_status === "AVAILABLE") {
     return {
-      valid: false,
-      status: "INVALID",
-      message_bn: "QR টোকেন খালি রাখা যাবে না।",
+      status: "AVAILABLE",
+      canonical_state: "AVAILABLE",
+      can_book: true,
+      requires_owner_verification: false,
+      message_bn: "টিকিটটি বর্তমানে বিক্রির জন্য উপলব্ধ।",
+      public_ticket_id: invSlot.ticket_code,
+      ticket_code: invSlot.ticket_code,
+      ticket_serial: invSlot.ticket_seq,
+      ticket_inventory_status: "AVAILABLE",
+      qr_token: null,
     };
   }
 
-  // Lazily ensure all existing digital participants have tickets/tokens
-  let mutated = false;
-  for (const p of state.participants) {
-    const reg = state.registrations.find((r) => r.id === p.registration_id);
-    if (!reg) continue;
-    const ensured = ensureTicketAndQrForParticipant(
-      state,
-      p,
-      reg.channel,
-      reg.registration_status
-    );
-    if (ensured.mutated) mutated = true;
-  }
-  if (mutated) saveState(state);
-
-  const tokenHash = hashQrToken(trimmed);
-  const qr = state.qrTokens.find((q) => q.token_hash === tokenHash);
-  if (!qr) {
-    return {
-      valid: false,
-      status: "INVALID",
-      message_bn: "অবৈধ বা ভুয়া QR কোড! সিস্টেমে এই টোকেনটি নেই।",
-    };
-  }
-
-  const ticket = state.tickets.find((t) => t.id === qr.ticket_id);
-  const participant = state.participants.find((p) => p.id === qr.participant_id);
-  if (!ticket || !participant) {
-    return {
-      valid: false,
-      status: "INVALID",
-      message_bn: "টিকিটের তথ্য পাওয়া যায়নি।",
-    };
-  }
-
-  const reg = state.registrations.find(
-    (r) => r.id === participant.registration_id
-  );
-  const family = state.families.find((f) => f.id === participant.family_id);
+  const reg = invSlot.registration_id
+    ? state.registrations.find((r) => r.id === invSlot.registration_id)
+    : undefined;
 
   if (
-    qr.status === "REVOKED" ||
-    ticket.status === "REVOKED" ||
-    !reg ||
-    reg.registration_status === "VOID" ||
-    reg.registration_status === "REJECTED"
+    invSlot.inventory_status === "CANCELLED" ||
+    reg?.registration_status === "VOID" ||
+    reg?.registration_status === "REJECTED"
+  ) {
+    const isExpired =
+      reg?.booking_status === "EXPIRED" || Boolean(reg?.expiry_reason);
+    const canonical = isExpired ? "EXPIRED" : "CANCELLED";
+    return {
+      status: canonical,
+      canonical_state: canonical,
+      can_book: false,
+      requires_owner_verification: false,
+      message_bn: isExpired
+        ? "এই টিকিট বুকিংয়ের মেয়াদোত্তীর্ণ হয়েছে। পুনরায় টিকিট সংগ্রহ করতে রেজিস্ট্রেশন করুন অথবা কমিটির সাথে যোগাযোগ করুন।"
+        : "এই টিকিটটি বাতিল করা হয়েছে এবং বর্তমানে ব্যবহারের জন্য বৈধ নয়।",
+      public_ticket_id: invSlot.ticket_code,
+      ticket_code: invSlot.ticket_code,
+      ticket_serial: invSlot.ticket_seq,
+      ticket_inventory_status: invSlot.inventory_status,
+      booking_status: reg?.booking_status,
+      expired_at: reg?.expired_at ?? null,
+      expiry_reason: reg?.expiry_reason ?? "",
+      ticket_status: "REVOKED",
+      qr_token: null,
+    };
+  }
+
+  if (invSlot.inventory_status === "RESERVED") {
+    const reservedState = classifyMockReservedState(state, reg);
+    const bookingSt = reg ? deriveBookingStatus(state, reg) : "BOOKED";
+    const deadlineAt = reg?.payment_deadline_at ?? invSlot.reserved_until ?? null;
+
+    if (!options.ownerVerified) {
+      return {
+        status: reservedState,
+        canonical_state: reservedState,
+        can_book: false,
+        requires_owner_verification: true,
+        message_bn:
+          reservedState === "PAYMENT_PENDING"
+            ? "আপনার টিকিট বুক করা হয়েছে। অনুগ্রহ করে পেমেন্ট সম্পন্ন করুন।"
+            : "এই টিকিটটি ইতোমধ্যে বুক করা হয়েছে।",
+        public_ticket_id: invSlot.ticket_code,
+        ticket_code: invSlot.ticket_code,
+        ticket_serial: invSlot.ticket_seq,
+        ticket_inventory_status: "RESERVED",
+        booking_status: bookingSt,
+        payment_status: reg?.payment_status ?? "UNPAID",
+        reserved_until: invSlot.reserved_until ?? null,
+        payment_deadline_at: deadlineAt,
+        channel: reg?.channel,
+        qr_token: null,
+      };
+    }
+  }
+
+  const participant = invSlot.participant_id
+    ? state.participants.find((p) => p.id === invSlot.participant_id)
+    : undefined;
+  if (!participant || !reg) {
+    return {
+      status: "BOOKED",
+      canonical_state: "BOOKED",
+      can_book: false,
+      requires_owner_verification: !options.ownerVerified,
+      message_bn: "এই টিকিটটি ইতোমধ্যে বুক করা হয়েছে।",
+      public_ticket_id: invSlot.ticket_code,
+      ticket_code: invSlot.ticket_code,
+      ticket_serial: invSlot.ticket_seq,
+      ticket_inventory_status: invSlot.inventory_status,
+      qr_token: null,
+    };
+  }
+
+  const family = state.families.find((f) => f.id === participant.family_id);
+  const ensured = ensureTicketAndQrForParticipant(
+    state,
+    participant,
+    reg.channel,
+    reg.registration_status
+  );
+  if (ensured.mutated) saveState(state);
+
+  const gateCheck = state.eventCheckins.find(
+    (c) => c.participant_id === participant.id && c.check_type === "GATE_ARRIVAL"
+  );
+  const effectiveQr =
+    ensured.qrToken?.status === "ACTIVE" ? ensured.qrToken.token : null;
+
+  if (invSlot.inventory_status === "RESERVED") {
+    const reservedState = classifyMockReservedState(state, reg);
+    return {
+      status: reservedState,
+      canonical_state: reservedState,
+      can_book: false,
+      requires_owner_verification: false,
+      message_bn:
+        reservedState === "PAYMENT_PENDING"
+          ? "আপনার টিকিট বুক করা হয়েছে। অনুগ্রহ করে পেমেন্ট সম্পন্ন করুন।"
+          : "এই টিকিটটি ইতোমধ্যে বুক করা হয়েছে।",
+      participant_id: participant.id,
+      public_ticket_id: invSlot.ticket_code,
+      ticket_serial: invSlot.ticket_seq,
+      ticket_code: invSlot.ticket_code,
+      ticket_inventory_status: "RESERVED",
+      reserved_until: invSlot.reserved_until ?? null,
+      tracking_code: family?.tracking_code || "",
+      name: participant.name,
+      age_category_label_bn: participant.age_category_label_bn,
+      fee_snapshot: participant.fee_snapshot,
+      food_preference: participant.food_preference,
+      tshirt_size: participant.tshirt_size,
+      channel: reg.channel,
+      canonical_channel: normalizeCanonicalChannel(reg.channel),
+      booking_status: deriveBookingStatus(state, reg),
+      payment_deadline_at: reg.payment_deadline_at ?? invSlot.reserved_until ?? null,
+      expired_at: reg.expired_at ?? null,
+      expiry_reason: reg.expiry_reason ?? "",
+      registration_status: reg.registration_status,
+      payment_status: reg.payment_status,
+      due_amount: reg.due_amount,
+      ticket_status: ensured.ticket.status,
+      already_checked_in: Boolean(gateCheck),
+      checked_in_at: gateCheck?.device_timestamp ?? null,
+      qr_token: effectiveQr,
+      photo_url:
+        participant.photo_status === "APPROVED"
+          ? participant.photo_url ?? null
+          : null,
+      photo_status: participant.photo_status ?? "NONE",
+      photo_rejection_reason:
+        participant.photo_status === "REJECTED"
+          ? participant.photo_rejection_reason ?? ""
+          : "",
+    };
+  }
+
+  return {
+    status: "ACTIVE",
+    canonical_state: "SOLD",
+    can_book: false,
+    requires_owner_verification: false,
+    message_bn: "এই টিকিটটি ইতোমধ্যে বিক্রি হয়েছে।",
+    participant_id: participant.id,
+    public_ticket_id: invSlot.ticket_code,
+    ticket_serial: invSlot.ticket_seq,
+    ticket_code: invSlot.ticket_code,
+    ticket_inventory_status: invSlot.inventory_status,
+    reserved_until: invSlot.reserved_until ?? null,
+    tracking_code: family?.tracking_code || "",
+    name: participant.name,
+    age_category_label_bn: participant.age_category_label_bn,
+    fee_snapshot: participant.fee_snapshot,
+    food_preference: participant.food_preference,
+    tshirt_size: participant.tshirt_size,
+    channel: reg.channel,
+    canonical_channel: normalizeCanonicalChannel(reg.channel),
+    booking_status: deriveBookingStatus(state, reg),
+    payment_deadline_at: reg.payment_deadline_at ?? null,
+    expired_at: reg.expired_at ?? null,
+    expiry_reason: reg.expiry_reason ?? "",
+    registration_status: reg.registration_status,
+    payment_status: reg.payment_status,
+    due_amount: reg.due_amount,
+    ticket_status: ensured.ticket.status,
+    already_checked_in: Boolean(gateCheck),
+    checked_in_at: gateCheck?.device_timestamp ?? null,
+    qr_token: effectiveQr,
+    photo_url:
+      participant.photo_status === "APPROVED"
+        ? participant.photo_url ?? null
+        : null,
+    photo_status: participant.photo_status ?? "NONE",
+    photo_rejection_reason:
+      participant.photo_status === "REJECTED"
+        ? participant.photo_rejection_reason ?? ""
+        : "",
+  };
+}
+
+export function verifyMockQrToken(rawToken: string): QrVerificationResult {
+  const state = loadState();
+  const sweepRes = sweepExpiredMockReservations(state);
+  if (sweepRes.releasedCount > 0) saveState(state);
+
+  const trimmedRaw = rawToken.trim();
+  if (!trimmedRaw) {
+    return {
+      valid: false,
+      status: "INVALID",
+      canonical_state: "INVALID",
+      message_bn: "QR টোকেন বা Ticket ID খালি রাখা যাবে না।",
+    };
+  }
+
+  // Support manual Ticket ID lookup (e.g., SSDUP-0001) on admin verification
+  const isManualCode = /^ssdup-?\d{1,4}$/i.test(trimmedRaw);
+  let invSlot: MockDbState["ticketInventory"][number] | undefined;
+  const resolvedToken = extractQrTokenFromInput(trimmedRaw);
+
+  if (isManualCode) {
+    const cleanCode = normalizeTicketId(trimmedRaw);
+    invSlot = state.ticketInventory.find((inv) => inv.ticket_code === cleanCode);
+    if (!invSlot) {
+      return {
+        valid: false,
+        status: "INVALID",
+        canonical_state: "INVALID",
+        message_bn: `অবৈধ Ticket ID (${cleanCode})! এটি অনুমোদিত ৫০০ টিকিটের তালিকায় নেই।`,
+      };
+    }
+  } else {
+    if (!resolvedToken || resolvedToken.length < 16) {
+      return {
+        valid: false,
+        status: "INVALID",
+        canonical_state: "INVALID",
+        message_bn: "অবৈধ বা ভুয়া QR কোড! সিস্টেমে এই টোকেনটি নেই।",
+      };
+    }
+    const tokenHash = hashQrToken(resolvedToken);
+    invSlot = state.ticketInventory.find((inv) => inv.qr_token_hash === tokenHash);
+    if (!invSlot) {
+      const qr = state.qrTokens.find((q) => q.token_hash === tokenHash);
+      if (!qr) {
+        return {
+          valid: false,
+          status: "INVALID",
+          canonical_state: "INVALID",
+          message_bn: "অবৈধ বা ভুয়া QR কোড! সিস্টেমে এই টোকেনটি নেই।",
+        };
+      }
+      const participant = state.participants.find((p) => p.id === qr.participant_id);
+      const ticket = state.tickets.find((t) => t.id === qr.ticket_id);
+      if (!ticket || !participant) {
+        return {
+          valid: false,
+          status: "INVALID",
+          canonical_state: "INVALID",
+          message_bn: "টিকিটের তথ্য পাওয়া যায়নি।",
+        };
+      }
+      invSlot = state.ticketInventory.find(
+        (item) =>
+          item.participant_id === participant.id ||
+          (participant.ticket_code && item.ticket_code === participant.ticket_code)
+      );
+      if (invSlot && invSlot.qr_token_hash && invSlot.qr_token_hash !== tokenHash) {
+        return {
+          valid: false,
+          status: "INVALID",
+          canonical_state: "INVALID",
+          message_bn: "অবৈধ বা পুরনো প্রতিস্থাপিত QR কোড! সর্বশেষ QR কোড ব্যবহার করুন।",
+        };
+      }
+      const reg = state.registrations.find((r) => r.id === participant.registration_id);
+      const family = state.families.find((f) => f.id === participant.family_id);
+      if (
+        qr.status === "REVOKED" ||
+        ticket.status === "REVOKED" ||
+        !reg ||
+        reg.registration_status === "VOID" ||
+        reg.registration_status === "REJECTED"
+      ) {
+        const isExpired =
+          reg?.booking_status === "EXPIRED" ||
+          Boolean(ticket.revoked_reason?.includes("EXPIRED"));
+        return {
+          valid: false,
+          status: isExpired ? "EXPIRED" : "CANCELLED",
+          canonical_state: isExpired ? "EXPIRED" : "CANCELLED",
+          ticket_code: participant.ticket_code || invSlot?.ticket_code,
+          ticket_serial: participant.ticket_serial,
+          message_bn: isExpired
+            ? "এই টিকিট বুকিংয়ের মেয়াদোত্তীর্ণ হয়েছে।"
+            : "সতর্কতা: এই টিকিট ও QR কোড বাতিল (CANCELLED) করা হয়েছে!",
+        };
+      }
+      if (!invSlot) {
+        const reservedSt =
+          reg.payment_status !== "PAID" && reg.payment_status !== "FREE"
+            ? classifyMockReservedState(state, reg)
+            : "ACTIVE";
+        return {
+          valid: reservedSt === "ACTIVE",
+          status: reservedSt,
+          canonical_state: reservedSt === "ACTIVE" ? "SOLD" : reservedSt,
+          ticket_code: participant.ticket_code || undefined,
+          ticket_serial: participant.ticket_serial,
+          booking_status: deriveBookingStatus(state, reg),
+          payment_deadline_at: reg.payment_deadline_at ?? null,
+          message_bn:
+            reservedSt === "ACTIVE"
+              ? "বৈধ ডিজিটাল টিকিট যাচাই সফল হয়েছে।"
+              : reservedSt === "PAYMENT_PENDING"
+                ? "আপনার টিকিট বুক করা হয়েছে। অনুগ্রহ করে পেমেন্ট সম্পন্ন করুন।"
+                : "এই টিকিটটি ইতোমধ্যে বুক করা হয়েছে।",
+          participant: {
+            participant_id: participant.id,
+            name: participant.name,
+            ticket_serial: participant.ticket_serial,
+            ticket_code: participant.ticket_code || undefined,
+            tracking_code: family?.tracking_code || "",
+            channel: reg.channel,
+            age_category_label_bn: participant.age_category_label_bn,
+            food_preference: participant.food_preference,
+            tshirt_size: participant.tshirt_size,
+            registration_status: reg.registration_status,
+            payment_status: reg.payment_status,
+          },
+        };
+      }
+    }
+  }
+
+  // Unified invSlot branch (admin sees participant if assigned)
+  const slotData = buildMockPublicTicketDataForSlot(state, invSlot, {
+    ownerVerified: true,
+  });
+  const partPayload =
+    slotData.participant_id && slotData.name
+      ? {
+          participant_id: slotData.participant_id,
+          name: slotData.name,
+          ticket_serial: slotData.ticket_serial ?? invSlot.ticket_seq,
+          ticket_code: invSlot.ticket_code,
+          ticket_inventory_status: invSlot.inventory_status,
+          tracking_code: slotData.tracking_code || "",
+          channel: slotData.channel || "ONLINE_SELF",
+          age_category_label_bn: slotData.age_category_label_bn || "",
+          food_preference: slotData.food_preference || "আমিষ",
+          tshirt_size: slotData.tshirt_size || "NONE",
+          registration_status: slotData.registration_status || "PENDING",
+          payment_status: slotData.payment_status,
+        }
+      : undefined;
+
+  if (slotData.canonical_state === "AVAILABLE") {
+    return {
+      valid: true,
+      status: "AVAILABLE",
+      canonical_state: "AVAILABLE",
+      ticket_code: invSlot.ticket_code,
+      ticket_serial: invSlot.ticket_seq,
+      can_book: true,
+      message_bn: "টিকিটটি বর্তমানে বিক্রির জন্য উপলব্ধ।",
+    };
+  }
+  if (
+    slotData.canonical_state === "BOOKED" ||
+    slotData.canonical_state === "PAYMENT_PENDING"
   ) {
     return {
       valid: false,
-      status: "REVOKED",
-      message_bn: "সতর্কতা: এই টিকিট ও QR কোড বাতিল (REVOKED/VOID) করা হয়েছে!",
+      status: slotData.canonical_state,
+      canonical_state: slotData.canonical_state,
+      ticket_code: invSlot.ticket_code,
+      ticket_serial: invSlot.ticket_seq,
+      booking_status: slotData.booking_status ?? null,
+      payment_deadline_at: slotData.payment_deadline_at ?? null,
+      can_book: false,
+      message_bn: slotData.message_bn || "এই টিকিটটি ইতোমধ্যে বুক করা হয়েছে।",
+      participant: partPayload,
     };
   }
-
-  const inv = state.ticketInventory.find(
-    (item) =>
-      item.participant_id === participant.id ||
-      (participant.ticket_code && item.ticket_code === participant.ticket_code)
-  );
+  if (
+    slotData.canonical_state === "CANCELLED" ||
+    slotData.canonical_state === "EXPIRED"
+  ) {
+    return {
+      valid: false,
+      status: slotData.canonical_state,
+      canonical_state: slotData.canonical_state,
+      ticket_code: invSlot.ticket_code,
+      ticket_serial: invSlot.ticket_seq,
+      booking_status: slotData.booking_status ?? null,
+      can_book: false,
+      message_bn: slotData.message_bn || "এই টিকিটটি বর্তমানে বৈধ নয়।",
+    };
+  }
 
   return {
     valid: true,
     status: "ACTIVE",
-    message_bn: "বৈধ ডিজিটাল টিকিট যাচাই সফল হয়েছে।",
-    participant: {
-      participant_id: participant.id,
-      name: participant.name,
-      ticket_serial: participant.ticket_serial,
-      ticket_code: participant.ticket_code || inv?.ticket_code || undefined,
-      ticket_inventory_status: inv?.inventory_status || undefined,
-      tracking_code: family?.tracking_code || "",
-      channel: reg.channel,
-      age_category_label_bn: participant.age_category_label_bn,
-      food_preference: participant.food_preference,
-      tshirt_size: participant.tshirt_size,
-      registration_status: reg.registration_status,
-      payment_status: reg.payment_status,
-    },
+    canonical_state: "SOLD",
+    ticket_code: invSlot.ticket_code,
+    ticket_serial: invSlot.ticket_seq,
+    booking_status: slotData.booking_status ?? "CONFIRMED",
+    can_book: false,
+    message_bn: "এই টিকিটটি ইতোমধ্যে বিক্রি হয়েছে। (বৈধ ডিজিটাল টিকিট)",
+    participant: partPayload,
   };
 }
 
@@ -5532,10 +5879,14 @@ export function getMockPublicDigitalTicketByToken(
   rawToken: string
 ): PublicDigitalTicketData {
   const state = loadState();
+  const sweepRes = sweepExpiredMockReservations(state);
+  if (sweepRes.releasedCount > 0) saveState(state);
+
   const trimmed = extractQrTokenFromInput(rawToken);
   if (!trimmed || trimmed.length < 16) {
     return {
       status: "INVALID",
+      canonical_state: "INVALID",
       message_bn: "অবৈধ টিকিট লিংক! এই QR বা টিকিট কোডটি সঠিক নয়।",
     };
   }
@@ -5556,21 +5907,20 @@ export function getMockPublicDigitalTicketByToken(
   if (mutated) saveState(state);
 
   const tokenHash = hashQrToken(trimmed);
+  const invByHash = state.ticketInventory.find(
+    (inv) => inv.qr_token_hash === tokenHash
+  );
+  if (invByHash) {
+    return buildMockPublicTicketDataForSlot(state, invByHash, {
+      ownerVerified: false,
+    });
+  }
+
   const qr = state.qrTokens.find((q) => q.token_hash === tokenHash);
   if (!qr) {
-    const preprintedInv = state.ticketInventory.find(
-      (inv) => inv.qr_token_hash === tokenHash && inv.inventory_status === "AVAILABLE"
-    );
-    if (preprintedInv) {
-      return {
-        status: "INVALID",
-        ticket_code: preprintedInv.ticket_code,
-        ticket_serial: preprintedInv.ticket_seq,
-        message_bn: `টিকিট নং ${preprintedInv.ticket_code} এখনো বিক্রিত বা নিবন্ধিত হয়নি। নিবন্ধন সম্পন্ন হলেই এটি সক্রিয় হবে।`,
-      };
-    }
     return {
       status: "INVALID",
+      canonical_state: "INVALID",
       message_bn: "দুঃখিত, এই ডিজিটাল টিকিটটি সিস্টেমে পাওয়া যায়নি অথবা লিংকটি মেয়াদোত্তীর্ণ।",
     };
   }
@@ -5580,6 +5930,7 @@ export function getMockPublicDigitalTicketByToken(
   if (!ticket || !participant) {
     return {
       status: "INVALID",
+      canonical_state: "INVALID",
       message_bn: "টিকিটের তথ্য পাওয়া যায়নি।",
     };
   }
@@ -5588,6 +5939,18 @@ export function getMockPublicDigitalTicketByToken(
     (r) => r.id === participant.registration_id
   );
   const family = state.families.find((f) => f.id === participant.family_id);
+  const invSlot = state.ticketInventory.find(
+    (t) => t.participant_id === participant.id
+  );
+
+  // Old QR replaced by regeneration -> strictly INVALID
+  if (invSlot && invSlot.qr_token_hash && invSlot.qr_token_hash !== tokenHash) {
+    return {
+      status: "INVALID",
+      canonical_state: "INVALID",
+      message_bn: "অবৈধ বা পুরনো প্রতিস্থাপিত QR কোড লিংক!",
+    };
+  }
 
   if (
     qr.status === "REVOKED" ||
@@ -5596,34 +5959,75 @@ export function getMockPublicDigitalTicketByToken(
     reg.registration_status === "VOID" ||
     reg.registration_status === "REJECTED"
   ) {
+    const isExpired =
+      reg?.booking_status === "EXPIRED" ||
+      Boolean(ticket.revoked_reason?.includes("EXPIRED"));
+    const canonical = isExpired ? "EXPIRED" : "CANCELLED";
     return {
-      status: "REVOKED",
-      message_bn: "এই টিকিটটি বাতিল বা ভয়েড করা হয়েছে। প্রয়োজনে আয়োজক কমিটির সাথে যোগাযোগ করুন।",
+      status: canonical,
+      canonical_state: canonical,
+      can_book: false,
+      message_bn: isExpired
+        ? "এই টিকিট বুকিংয়ের মেয়াদোত্তীর্ণ হয়েছে। পুনরায় টিকিট সংগ্রহ করতে রেজিস্ট্রেশন করুন অথবা কমিটির সাথে যোগাযোগ করুন।"
+        : "এই টিকিটটি বাতিল করা হয়েছে এবং বর্তমানে ব্যবহারের জন্য বৈধ নয়।",
       ticket_serial: participant.ticket_serial,
-      tracking_code: family?.tracking_code || "",
+      ticket_code: participant.ticket_code ?? invSlot?.ticket_code,
+      public_ticket_id: participant.ticket_code ?? invSlot?.ticket_code,
       ticket_status: "REVOKED",
     };
   }
 
+  if (invSlot) {
+    return buildMockPublicTicketDataForSlot(state, invSlot, {
+      ownerVerified: false,
+    });
+  }
+
+  const isPaid =
+    reg.payment_status === "PAID" || reg.payment_status === "FREE";
+  if (!isPaid) {
+    const reservedState = classifyMockReservedState(state, reg);
+    const canonicalCode =
+      participant.ticket_code ?? formatCanonicalTicketCode(participant.ticket_serial);
+    return {
+      status: reservedState,
+      canonical_state: reservedState,
+      can_book: false,
+      requires_owner_verification: true,
+      message_bn:
+        reservedState === "PAYMENT_PENDING"
+          ? "আপনার টিকিট বুক করা হয়েছে। অনুগ্রহ করে পেমেন্ট সম্পন্ন করুন।"
+          : "এই টিকিটটি ইতোমধ্যে বুক করা হয়েছে।",
+      public_ticket_id: canonicalCode,
+      ticket_code: canonicalCode,
+      ticket_serial: participant.ticket_serial,
+      ticket_inventory_status: "RESERVED",
+      booking_status: deriveBookingStatus(state, reg),
+      payment_status: reg.payment_status,
+      payment_deadline_at: reg.payment_deadline_at ?? null,
+      channel: reg.channel,
+      qr_token: null,
+    };
+  }
+
   const trackingCode = family?.tracking_code || "";
-  const invSlot = state.ticketInventory.find(
-    (t) => t.participant_id === participant.id
-  );
   const canonicalCode =
-    participant.ticket_code ??
-    invSlot?.ticket_code ??
-    formatCanonicalTicketCode(participant.ticket_serial);
+    participant.ticket_code ?? formatCanonicalTicketCode(participant.ticket_serial);
   const gateCheck = state.eventCheckins.find(
     (c) => c.participant_id === participant.id && c.check_type === "GATE_ARRIVAL"
   );
   return {
     status: "ACTIVE",
+    canonical_state: "SOLD",
+    can_book: false,
+    requires_owner_verification: false,
+    message_bn: "এই টিকিটটি ইতোমধ্যে বিক্রি হয়েছে।",
     participant_id: participant.id,
     public_ticket_id: canonicalCode,
     ticket_serial: participant.ticket_serial,
     ticket_code: canonicalCode,
-    ticket_inventory_status: invSlot?.inventory_status,
-    reserved_until: invSlot?.reserved_until ?? null,
+    ticket_inventory_status: "SOLD",
+    reserved_until: null,
     tracking_code: trackingCode,
     name: participant.name,
     age_category_label_bn: participant.age_category_label_bn,
@@ -5660,10 +6064,13 @@ export function findMockTicketByCodeAndPhone(
   normalizedMobile: string
 ): PublicDigitalTicketData | null {
   const state = loadState();
+  const sweepRes = sweepExpiredMockReservations(state);
+  if (sweepRes.releasedCount > 0) saveState(state);
+
   const cleanCode = normalizeTicketId(ticketCode);
   const cleanPhone = normalizeBdPhone(normalizedMobile);
 
-  // Match participant assigned to this Ticket ID via participants.ticket_code or ticketInventory
+  // Match participant assigned to this Ticket ID via ticketInventory or participants.ticket_code
   const invSlot = state.ticketInventory.find(
     (inv) =>
       inv.ticket_code === cleanCode &&
@@ -5695,6 +6102,12 @@ export function findMockTicketByCodeAndPhone(
     return null;
   }
 
+  if (invSlot) {
+    return buildMockPublicTicketDataForSlot(state, invSlot, {
+      ownerVerified: true,
+    });
+  }
+
   const ensured = ensureTicketAndQrForParticipant(
     state,
     participant,
@@ -5706,15 +6119,20 @@ export function findMockTicketByCodeAndPhone(
   const isRevoked =
     ensured.ticket.status === "REVOKED" ||
     reg.registration_status === "VOID" ||
-    reg.registration_status === "REJECTED" ||
-    invSlot?.inventory_status === "CANCELLED";
+    reg.registration_status === "REJECTED";
 
   if (isRevoked) {
+    const isExpired = reg.booking_status === "EXPIRED";
+    const canonical = isExpired ? "EXPIRED" : "CANCELLED";
     return {
-      status: "REVOKED",
-      message_bn: "এই টিকিটটি বাতিল বা ভয়েড করা হয়েছে। প্রয়োজনে আয়োজক কমিটির সাথে যোগাযোগ করুন।",
+      status: canonical,
+      canonical_state: canonical,
+      message_bn: isExpired
+        ? "এই টিকিট বুকিংয়ের মেয়াদোত্তীর্ণ হয়েছে।"
+        : "এই টিকিটটি বাতিল বা ভয়েড করা হয়েছে। প্রয়োজনে আয়োজক কমিটির সাথে যোগাযোগ করুন।",
       ticket_serial: participant.ticket_serial,
       ticket_code: cleanCode,
+      public_ticket_id: cleanCode,
       name: participant.name,
       registration_status: reg.registration_status,
       payment_status: reg.payment_status,
@@ -5730,15 +6148,28 @@ export function findMockTicketByCodeAndPhone(
   );
   const effectiveQr =
     ensured.qrToken?.status === "ACTIVE" ? ensured.qrToken.token : null;
+  const isPaid =
+    reg.payment_status === "PAID" || reg.payment_status === "FREE";
+  const canonical: "SOLD" | "BOOKED" | "PAYMENT_PENDING" = isPaid
+    ? "SOLD"
+    : classifyMockReservedState(state, reg);
 
   return {
-    status: "ACTIVE",
+    status: canonical === "SOLD" ? "ACTIVE" : canonical,
+    canonical_state: canonical,
+    can_book: false,
+    requires_owner_verification: false,
+    message_bn: isPaid
+      ? "এই টিকিটটি ইতোমধ্যে বিক্রি হয়েছে।"
+      : canonical === "PAYMENT_PENDING"
+        ? "আপনার টিকিট বুক করা হয়েছে। অনুগ্রহ করে পেমেন্ট সম্পন্ন করুন।"
+        : "এই টিকিটটি ইতোমধ্যে বুক করা হয়েছে।",
     participant_id: participant.id,
     public_ticket_id: cleanCode,
     ticket_serial: participant.ticket_serial,
     ticket_code: cleanCode,
-    ticket_inventory_status: invSlot?.inventory_status,
-    reserved_until: invSlot?.reserved_until ?? null,
+    ticket_inventory_status: isPaid ? "SOLD" : "RESERVED",
+    reserved_until: null,
     tracking_code: family.tracking_code,
     name: participant.name,
     age_category_label_bn: participant.age_category_label_bn,

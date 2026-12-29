@@ -900,7 +900,7 @@ export function PrintCenterManager({
               সার্ভার QR টোকেন যাচাই (টিকিট ভ্যালিডেশন)
             </h2>
             <p className="text-xs text-slate-600">
-              ডিজিটাল টিকিটের QR স্ক্যান থেকে প্রাপ্ত URL (/ticket/...) অথবা টোকেন পেস্ট করে টিকিটের বৈধতা যাচাই করুন।
+              ডিজিটাল টিকিটের QR স্ক্যান থেকে প্রাপ্ত URL (/ticket/...), টোকেন অথবা সরাসরি Ticket ID (যেমন: SSDUP-0001) দিয়ে লাইভ অবস্থা যাচাই করুন।
             </p>
             <div className="flex flex-col gap-2 sm:flex-row">
               <input
@@ -908,7 +908,7 @@ export function PrintCenterManager({
                 required
                 value={qrInput}
                 onChange={(e) => setQrInput(e.target.value)}
-                placeholder="https://.../ticket/SSDP27.xxx অথবা SSDP27.xxx"
+                placeholder="https://.../ticket/SSDP27.xxx অথবা SSDUP-0001"
                 className="min-h-[46px] flex-1 rounded-xl border border-slate-300 px-3 font-mono text-base"
               />
               <button
@@ -924,18 +924,36 @@ export function PrintCenterManager({
           {qrResult && (
             <div
               className={`rounded-2xl border p-4 shadow-sm ${
-                qrResult.valid
-                  ? "border-emerald-300 bg-emerald-50"
-                  : "border-red-300 bg-red-50"
+                qrResult.canonical_state === "AVAILABLE" || qrResult.status === "AVAILABLE"
+                  ? "border-emerald-300 bg-emerald-50 text-emerald-950"
+                  : qrResult.canonical_state === "BOOKED" || qrResult.status === "BOOKED"
+                    ? "border-blue-300 bg-blue-50 text-blue-950"
+                    : qrResult.canonical_state === "PAYMENT_PENDING" ||
+                        qrResult.status === "PAYMENT_PENDING"
+                      ? "border-amber-300 bg-amber-50 text-amber-950"
+                      : qrResult.canonical_state === "CANCELLED" ||
+                          qrResult.canonical_state === "EXPIRED" ||
+                          qrResult.status === "CANCELLED" ||
+                          qrResult.status === "EXPIRED"
+                        ? "border-slate-300 bg-slate-100 text-slate-900"
+                        : qrResult.valid
+                          ? "border-emerald-300 bg-emerald-50 text-emerald-950"
+                          : "border-red-300 bg-red-50 text-red-950"
               }`}
             >
-              <div className="flex items-center gap-2">
-                {qrResult.valid ? (
-                  <CheckCircle2 className="h-6 w-6 text-emerald-700" />
-                ) : (
-                  <Ban className="h-6 w-6 text-red-700" />
-                )}
-                <p className="text-base font-bold">{qrResult.message_bn}</p>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  {qrResult.valid ? (
+                    <CheckCircle2 className="h-6 w-6 text-emerald-700" />
+                  ) : (
+                    <Ban className="h-6 w-6 text-slate-700" />
+                  )}
+                  <p className="text-base font-bold">{qrResult.message_bn}</p>
+                </div>
+                <span className="rounded-full bg-white/90 px-3 py-1 font-mono text-xs font-extrabold ring-1 ring-black/10">
+                  {qrResult.canonical_state || qrResult.status}
+                  {qrResult.ticket_code ? ` • ${qrResult.ticket_code}` : ""}
+                </span>
               </div>
               {qrResult.participant && (
                 <div className="mt-3 grid grid-cols-2 gap-2 rounded-xl bg-white p-3 text-xs text-slate-800 sm:grid-cols-3">

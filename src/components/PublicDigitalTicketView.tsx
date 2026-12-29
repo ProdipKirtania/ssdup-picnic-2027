@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import {
@@ -13,11 +13,14 @@ import {
   ExternalLink,
   Home,
   Loader2,
+  Lock,
   MapPin,
+  Phone,
   Printer,
   Share2,
   ShieldAlert,
   Ticket,
+  UserCheck,
   UserCircle2,
   Utensils,
 } from "lucide-react";
@@ -31,7 +34,25 @@ import {
 } from "@/lib/bengali";
 import { downloadDigitalTicketPdf } from "@/lib/ticket-pdf";
 import { buildTicketQrUrl, getPaymentBadgeMeta } from "@/lib/ticket-url";
-import type { PublicDigitalTicketData } from "@/types/ticket";
+import type { PaymentMethodMasterRecord } from "@/types/picnic";
+import type {
+  PublicDigitalTicketData,
+  PublicTicketSearchResult,
+} from "@/types/ticket";
+
+function formatDeadlineBn(iso?: string | null): string {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  return d.toLocaleString("bn-BD", {
+    timeZone: "Asia/Dhaka",
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
 
 interface PublicDigitalTicketViewProps {
   ticket: PublicDigitalTicketData;
@@ -57,87 +78,519 @@ export function PublicDigitalTicketView({
   const [localPhotoStatus, setLocalPhotoStatus] = useState(
     ticket.photo_status ?? "NONE"
   );
+  const [ownerPhone, setOwnerPhone] = useState("");
+  const [verifyingOwner, setVerifyingOwner] = useState(false);
+  const [ownerError, setOwnerError] = useState<string | null>(null);
+  const [verifiedOwnerResult, setVerifiedOwnerResult] =
+    useState<PublicTicketSearchResult | null>(null);
+  const [activeMfsMethods, setActiveMfsMethods] = useState<
+    PaymentMethodMasterRecord[]
+  >([]);
+  const [payMethodCode, setPayMethodCode] = useState<"BKASH" | "NAGAD">("BKASH");
+  const [paySenderPhone, setPaySenderPhone] = useState("");
+  const [payTrxId, setPayTrxId] = useState("");
+  const [payAmount, setPayAmount] = useState("");
+  const [payBusy, setPayBusy] = useState(false);
+  const [payError, setPayError] = useState<string | null>(null);
+  const [paySuccessMsg, setPaySuccessMsg] = useState<string | null>(null);
 
-  if (ticket.status === "INVALID") {
-    return (
-        <div className="mx-auto max-w-lg space-y-4">
-          <div className="rounded-3xl border-2 border-red-300 bg-white p-6 text-center shadow-md sm:p-8">
-            <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-2xl bg-red-100 text-red-700">
-              <ShieldAlert className="h-9 w-9" />
-            </div>
-            <h1 className="mt-4 text-xl font-bold text-red-900 sm:text-2xl">
-              অবৈধ বা মেয়াদোত্তীর্ণ টিকিট লিংক
-            </h1>
-            <p className="mt-2 text-sm leading-relaxed text-slate-700">
-              {ticket.message_bn ||
-                "দুঃখিত, এই ডিজিটাল টিকিটটি খুঁজে পাওয়া যায়নি। অনুগ্রহ করে সঠিক QR কোড স্ক্যান করুন অথবা আপনার Ticket ID দিয়ে টিকিট খুঁজুন।"}
-            </p>
-            <div className="mt-6 flex flex-col gap-2.5 sm:flex-row sm:justify-center">
-              <Link
-                href="/my-ticket"
-                className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-2xl bg-[#286B50] px-5 text-sm font-bold text-white hover:bg-[#1E533E]"
-              >
-                <Ticket className="h-4 w-4 text-[#F5C65D]" />
-                <span>আমার টিকিট খুঁজুন</span>
-              </Link>
-              <Link
-                href="/"
-                className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-2xl border border-[#286B50]/25 bg-[#FFF8E9] px-5 text-sm font-bold text-[#286B50] hover:bg-[#DFF0E3]"
-              >
-                <Home className="h-4 w-4" />
-                <span>হোম পেজে যান</span>
-              </Link>
-            </div>
-          </div>
-          <PersonalizedGreetingCard
-            state="INVALID"
-            eventDateBn={eventDate}
-            venueBn={venue}
-          />
-        </div>
-      );
+  const canonicalTicketId =
+    ticket.ticket_code ||
+    ticket.public_ticket_id ||
+    (ticket.ticket_serial
+      ? `SSDUP-${String(ticket.ticket_serial).padStart(4, "0")}`
+      : "");
+
+  useEffect(() => {
+    if (
+      ticket.status === "PAYMENT_PENDING" ||
+      ticket.canonical_state === "PAYMENT_PENDING"
+    ) {
+      fetch("/api/v1/payment-methods")
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d) => {
+          const rawList = d?.payment_methods ?? d?.methods;
+          if (Array.isArray(rawList)) {
+            const mfs = (rawList as PaymentMethodMasterRecord[]).filter(
+              (m) => m.code === "BKASH" || m.code === "NAGAD"
+            );
+            setActiveMfsMethods(mfs);
+            if (mfs[0]) {
+              setPayMethodCode(mfs[0].code === "NAGAD" ? "NAGAD" : "BKASH");
+            }
+          }
+        })
+        .catch(() => {});
     }
+  }, [ticket.status, ticket.canonical_state]);
 
-  if (ticket.status === "REVOKED") {
+  async function handleVerifyBookingOwner(e: React.FormEvent) {
+    e.preventDefault();
+    if (!canonicalTicketId) return;
+    setVerifyingOwner(true);
+    setOwnerError(null);
+    try {
+      const res = await fetch("/api/v1/tickets/search", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          ticket_id: canonicalTicketId,
+          mobile: ownerPhone.trim(),
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data?.ticket) {
+        setOwnerError(
+          data?.message_bn ||
+            "দুঃখিত! প্রদত্ত মোবাইল নম্বরটি এই টিকিটের সাথে মেলেনি।"
+        );
+        return;
+      }
+      setVerifiedOwnerResult(data.ticket as PublicTicketSearchResult);
+      setPaySenderPhone(ownerPhone.trim());
+      setPayAmount(
+        String(data.ticket.due_amount || data.ticket.fee_snapshot || "")
+      );
+    } catch {
+      setOwnerError("নেটওয়ার্ক ত্রুটি হয়েছে। আবার চেষ্টা করুন।");
+    } finally {
+      setVerifyingOwner(false);
+    }
+  }
+
+  if (ticket.status === "INVALID" || ticket.canonical_state === "INVALID") {
     return (
       <div className="mx-auto max-w-lg space-y-4">
-        <div className="rounded-3xl border-2 border-red-400 bg-white p-6 text-center shadow-md sm:p-8">
-        <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-2xl bg-red-100 text-red-700">
-          <Ban className="h-9 w-9" />
-        </div>
-        <h1 className="mt-4 text-xl font-bold text-red-900 sm:text-2xl">
-          এই টিকিটটি বাতিল করা হয়েছে
-        </h1>
-        {ticket.ticket_serial ? (
-          <p className="mt-1 font-mono text-sm font-bold text-red-700">
-            টিকিট নং #{formatSerialBn(ticket.ticket_serial)}
+        <div
+          data-testid="qr-status-card-invalid"
+          className="rounded-3xl border-2 border-red-300 bg-white p-6 text-center shadow-md sm:p-8"
+        >
+          <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-2xl bg-red-100 text-red-700">
+            <ShieldAlert className="h-9 w-9" />
+          </div>
+          <span className="mt-3 inline-flex rounded-full border border-red-300 bg-red-50 px-3 py-1 text-xs font-extrabold text-red-800">
+            INVALID QR / UNKNOWN TICKET
+          </span>
+          <h1 className="mt-3 text-xl font-bold text-red-900 sm:text-2xl">
+            অবৈধ বা মেয়াদোত্তীর্ণ টিকিট লিংক
+          </h1>
+          <p className="mt-2 text-sm leading-relaxed text-slate-700">
+            {ticket.message_bn ||
+              "দুঃখিত, এই ডিজিটাল টিকিটটি খুঁজে পাওয়া যায়নি। অনুগ্রহ করে সঠিক QR কোড স্ক্যান করুন অথবা আপনার Ticket ID দিয়ে টিকিট খুঁজুন।"}
           </p>
-        ) : null}
-        <p className="mt-2 text-sm leading-relaxed text-slate-700">
-          {ticket.message_bn ||
-            "এই টিকিট ও QR কোড বাতিল করা হয়েছে। প্রয়োজনে আয়োজক কমিটির সাথে যোগাযোগ করুন।"}
-        </p>
-        {helplinePhone && (
-          <p className="mt-3 text-sm font-bold text-[#286B50]">
-            জরুরি সহায়তা: {helplinePhone}
-          </p>
-        )}
-        <div className="mt-6 flex justify-center">
-          <Link
-            href="/"
-            className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-2xl bg-[#286B50] px-5 text-sm font-bold text-white"
-          >
-            <Home className="h-4 w-4" />
-            <span>মূল পাতায় ফিরে যান</span>
-          </Link>
+          <div className="mt-6 flex flex-col gap-2.5 sm:flex-row sm:justify-center">
+            <Link
+              href="/my-ticket"
+              className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-2xl bg-[#286B50] px-5 text-sm font-bold text-white hover:bg-[#1E533E]"
+            >
+              <Ticket className="h-4 w-4 text-[#F5C65D]" />
+              <span>আমার টিকিট খুঁজুন</span>
+            </Link>
+            <Link
+              href="/"
+              className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-2xl border border-[#286B50]/25 bg-[#FFF8E9] px-5 text-sm font-bold text-[#286B50] hover:bg-[#DFF0E3]"
+            >
+              <Home className="h-4 w-4" />
+              <span>হোম পেজে যান</span>
+            </Link>
+          </div>
         </div>
+        <PersonalizedGreetingCard
+          state="INVALID"
+          eventDateBn={eventDate}
+          venueBn={venue}
+        />
       </div>
-      <PersonalizedGreetingCard
-        state="CANCELLED"
-        participantName={ticket.name}
-        eventDateBn={eventDate}
-        venueBn={venue}
-      />
+    );
+  }
+
+  if (ticket.status === "AVAILABLE" || ticket.canonical_state === "AVAILABLE") {
+    return (
+      <div className="mx-auto max-w-lg space-y-4">
+        <div
+          data-testid="qr-status-card-available"
+          className="rounded-3xl border-2 border-emerald-400 bg-gradient-to-br from-[#DFF0E3]/75 via-white to-[#FFF8E9]/50 p-6 text-center shadow-md sm:p-8"
+        >
+          <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-2xl bg-emerald-100 text-emerald-700">
+            <CheckCircle2 className="h-9 w-9" />
+          </div>
+          <span className="mt-3 inline-flex rounded-full border border-emerald-400 bg-emerald-100 px-3.5 py-1 text-xs font-extrabold text-emerald-900">
+            AVAILABLE • বিক্রির জন্য উপলব্ধ
+          </span>
+          {canonicalTicketId && (
+            <p className="mt-3 font-mono text-2xl font-extrabold text-[#286B50]">
+              {canonicalTicketId}
+            </p>
+          )}
+          <h1 className="mt-2 text-xl font-bold text-[#1B4936] sm:text-2xl">
+            টিকিটটি বর্তমানে বিক্রির জন্য উপলব্ধ।
+          </h1>
+          <p className="mt-2 text-sm leading-relaxed text-slate-700">
+            {eventTitle} — {eventDate} ({venue})
+          </p>
+          <div className="mt-6 flex flex-col gap-2.5 sm:flex-row sm:justify-center">
+            <Link
+              href="/register"
+              className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-2xl bg-[#286B50] px-6 text-sm font-bold text-white shadow-sm hover:bg-[#1E533E]"
+            >
+              <Ticket className="h-4 w-4 text-[#F5C65D]" />
+              <span>টিকিট বুক / রেজিস্ট্রেশন করুন</span>
+            </Link>
+            <Link
+              href="/"
+              className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-2xl border border-[#286B50]/25 bg-white px-5 text-sm font-bold text-[#286B50] hover:bg-[#DFF0E3]"
+            >
+              <Home className="h-4 w-4" />
+              <span>হোম পেজে যান</span>
+            </Link>
+          </div>
+        </div>
+        <PersonalizedGreetingCard
+          state="AVAILABLE"
+          ticketIds={canonicalTicketId ? [canonicalTicketId] : []}
+          eventDateBn={eventDate}
+          venueBn={venue}
+        />
+      </div>
+    );
+  }
+
+  if (ticket.status === "BOOKED" || ticket.canonical_state === "BOOKED") {
+    return (
+      <div className="mx-auto max-w-lg space-y-4">
+        <div
+          data-testid="qr-status-card-booked"
+          className="rounded-3xl border-2 border-blue-300 bg-gradient-to-br from-blue-50 via-white to-[#FFF8E9]/40 p-6 text-center shadow-md sm:p-8"
+        >
+          <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-2xl bg-blue-100 text-blue-700">
+            <UserCheck className="h-9 w-9" />
+          </div>
+          <span className="mt-3 inline-flex rounded-full border border-blue-300 bg-blue-100 px-3.5 py-1 text-xs font-extrabold text-blue-900">
+            BOOKED / RESERVED
+          </span>
+          {canonicalTicketId && (
+            <p className="mt-3 font-mono text-2xl font-extrabold text-blue-950">
+              {canonicalTicketId}
+            </p>
+          )}
+          <h1 className="mt-2 text-xl font-bold text-blue-950 sm:text-2xl">
+            এই টিকিটটি ইতোমধ্যে বুক করা হয়েছে।
+          </h1>
+          <p className="mt-2 text-sm leading-relaxed text-slate-700">
+            নিরাপত্তার কারণে অপরিচিত দর্শনার্থীর জন্য বুকিংকারীর ব্যক্তিগত তথ্য গোপন রাখা হয়েছে। একই টিকিট পুনরায় বুক করা যাবে না।
+          </p>
+          {ticket.booking_status && (
+            <p className="mt-2 inline-block rounded-xl bg-blue-100/70 px-3 py-1 text-xs font-bold text-blue-900">
+              বুকিং অবস্থা: {ticket.booking_status}
+            </p>
+          )}
+          <div className="mt-5 flex flex-col gap-2.5 sm:flex-row sm:justify-center">
+            <Link
+              href="/my-ticket"
+              className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-2xl bg-[#286B50] px-5 text-sm font-bold text-white hover:bg-[#1E533E]"
+            >
+              <Ticket className="h-4 w-4 text-[#F5C65D]" />
+              <span>টিকিট যাচাই করুন</span>
+            </Link>
+            <Link
+              href="/"
+              className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-2xl border border-slate-300 bg-white px-5 text-sm font-bold text-slate-800 hover:bg-slate-50"
+            >
+              <Home className="h-4 w-4" />
+              <span>হোম পেজে যান</span>
+            </Link>
+          </div>
+        </div>
+        <PersonalizedGreetingCard
+          state="BOOKED"
+          ticketIds={canonicalTicketId ? [canonicalTicketId] : []}
+          eventDateBn={eventDate}
+          venueBn={venue}
+        />
+      </div>
+    );
+  }
+
+  if (
+    ticket.status === "PAYMENT_PENDING" ||
+    ticket.canonical_state === "PAYMENT_PENDING"
+  ) {
+    const deadlineText = formatDeadlineBn(
+      verifiedOwnerResult?.payment_deadline_at ??
+        ticket.payment_deadline_at ??
+        ticket.reserved_until
+    );
+    return (
+      <div className="mx-auto max-w-lg space-y-4">
+        <div
+          data-testid="qr-status-card-payment-pending"
+          className="rounded-3xl border-2 border-amber-300 bg-gradient-to-br from-amber-50 via-white to-[#FFF8E9] p-6 shadow-md sm:p-8"
+        >
+          <div className="text-center">
+            <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-2xl bg-amber-100 text-amber-800">
+              <Clock className="h-9 w-9" />
+            </div>
+            <span className="mt-3 inline-flex rounded-full border border-amber-300 bg-amber-100 px-3.5 py-1 text-xs font-extrabold text-amber-950">
+              PAYMENT PENDING • পেমেন্ট অপেক্ষমাণ
+            </span>
+            {canonicalTicketId && (
+              <p className="mt-3 font-mono text-2xl font-extrabold text-[#286B50]">
+                {canonicalTicketId}
+              </p>
+            )}
+            <h1 className="mt-2 text-xl font-bold text-amber-950 sm:text-2xl">
+              আপনার টিকিট বুক করা হয়েছে। অনুগ্রহ করে পেমেন্ট সম্পন্ন করুন।
+            </h1>
+            {deadlineText && (
+              <p className="mt-2 inline-block rounded-xl border border-amber-200 bg-white px-3.5 py-1.5 text-xs font-bold text-amber-900">
+                পেমেন্টের সময়সীমা: {deadlineText}
+              </p>
+            )}
+          </div>
+
+          {!verifiedOwnerResult ? (
+            <form
+              onSubmit={handleVerifyBookingOwner}
+              className="mt-5 space-y-3 rounded-2xl border border-amber-200 bg-white p-4 text-left"
+            >
+              <div className="flex items-start gap-2 text-xs text-slate-700">
+                <Lock className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
+                <span>
+                  নিরাপত্তার স্বার্থে পেমেন্ট সম্পন্ন করতে (Pay Now) নিবন্ধিত মোবাইল নম্বর দিয়ে মালিকানা যাচাই করুন। অন্য কেউ আপনার পেমেন্ট লিংক দেখতে পারবে না।
+                </span>
+              </div>
+              <input
+                type="tel"
+                required
+                value={ownerPhone}
+                onChange={(e) => setOwnerPhone(e.target.value)}
+                placeholder="নিবন্ধিত মোবাইল নম্বর (যেমন: 017XXXXXXXX)"
+                className="min-h-[44px] w-full rounded-xl border border-slate-300 px-3 text-sm"
+              />
+              {ownerError && (
+                <p className="rounded-lg bg-red-50 px-3 py-2 text-xs font-bold text-red-700">
+                  {ownerError}
+                </p>
+              )}
+              <button
+                type="submit"
+                disabled={verifyingOwner}
+                className="flex min-h-[46px] w-full items-center justify-center gap-2 rounded-xl bg-[#286B50] px-4 text-sm font-bold text-white hover:bg-[#1E533E] disabled:opacity-60"
+              >
+                {verifyingOwner ? "যাচাই হচ্ছে..." : "পেমেন্ট করুন / Pay Now"}
+              </button>
+            </form>
+          ) : (
+            <div className="mt-5 space-y-3 rounded-2xl border border-amber-200 bg-white p-4 text-left text-xs text-slate-800">
+              <p className="font-bold text-[#286B50]">
+                অংশগ্রহণকারী: {verifiedOwnerResult.participant_name} • বকেয়া:{" "}
+                {formatBdt(
+                  verifiedOwnerResult.due_amount || verifiedOwnerResult.fee_snapshot,
+                  true
+                )}
+              </p>
+              {paySuccessMsg && (
+                <div className="rounded-xl border border-emerald-300 bg-emerald-50 p-3 font-bold text-emerald-900">
+                  {paySuccessMsg}
+                </div>
+              )}
+              {(verifiedOwnerResult.payment_status === "UNPAID" ||
+                verifiedOwnerResult.payment_status === "REJECTED" ||
+                verifiedOwnerResult.payment_status === "PARTIAL") &&
+              !paySuccessMsg ? (
+                activeMfsMethods.length > 0 ? (
+                  <form
+                    onSubmit={async (e) => {
+                      e.preventDefault();
+                      setPayBusy(true);
+                      setPayError(null);
+                      try {
+                        const res = await fetch("/api/v1/registrations/pay-later", {
+                          method: "POST",
+                          headers: { "Content-Type": "application/json" },
+                          body: JSON.stringify({
+                            booking_ref: verifiedOwnerResult.ticket_id,
+                            mobile: ownerPhone.trim(),
+                            method: payMethodCode,
+                            amount: Number.parseInt(
+                              payAmount ||
+                                String(
+                                  verifiedOwnerResult.due_amount ||
+                                    verifiedOwnerResult.fee_snapshot ||
+                                    0
+                                ),
+                              10
+                            ),
+                            sender_phone: paySenderPhone,
+                            trx_id: payTrxId,
+                          }),
+                        });
+                        const data = await res.json();
+                        if (!res.ok) {
+                          setPayError(data?.message_bn || "পেমেন্ট জমা দেওয়া যায়নি।");
+                          return;
+                        }
+                        setPaySuccessMsg(data.message_bn);
+                        setPayTrxId("");
+                      } catch {
+                        setPayError("নেটওয়ার্ক ত্রুটি হয়েছে।");
+                      } finally {
+                        setPayBusy(false);
+                      }
+                    }}
+                    className="space-y-2.5"
+                  >
+                    <div className="flex flex-wrap gap-2">
+                      {activeMfsMethods.map((pm) => (
+                        <button
+                          key={pm.id}
+                          type="button"
+                          onClick={() =>
+                            setPayMethodCode(pm.code === "NAGAD" ? "NAGAD" : "BKASH")
+                          }
+                          className={`min-h-[38px] rounded-xl border px-3 text-xs font-bold ${
+                            payMethodCode === pm.code
+                              ? "border-[#286B50] bg-[#286B50] text-white"
+                              : "border-slate-300 bg-[#FFF8E9]"
+                          }`}
+                        >
+                          {pm.name_bn} ({pm.receiving_account_number})
+                        </button>
+                      ))}
+                    </div>
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                      <input
+                        type="tel"
+                        required
+                        value={paySenderPhone}
+                        onChange={(e) => setPaySenderPhone(e.target.value)}
+                        placeholder="প্রেরক নম্বর"
+                        className="min-h-[40px] rounded-xl border border-slate-300 px-3"
+                      />
+                      <input
+                        type="text"
+                        required
+                        value={payTrxId}
+                        onChange={(e) => setPayTrxId(e.target.value)}
+                        placeholder="TrxID"
+                        className="min-h-[40px] rounded-xl border border-slate-300 px-3 font-mono uppercase"
+                      />
+                      <input
+                        type="number"
+                        min={1}
+                        required
+                        value={payAmount}
+                        onChange={(e) => setPayAmount(e.target.value)}
+                        placeholder="টাকা"
+                        className="min-h-[40px] rounded-xl border border-slate-300 px-3"
+                      />
+                    </div>
+                    {payError && (
+                      <p className="rounded-lg bg-red-50 px-3 py-2 font-bold text-red-700">
+                        {payError}
+                      </p>
+                    )}
+                    <button
+                      type="submit"
+                      disabled={payBusy}
+                      className="min-h-[42px] w-full rounded-xl bg-[#286B50] px-4 font-bold text-white disabled:opacity-50"
+                    >
+                      {payBusy ? "জমা হচ্ছে..." : "পেমেন্ট তথ্য জমা দিন"}
+                    </button>
+                  </form>
+                ) : (
+                  <p className="font-semibold text-amber-900">
+                    অনুগ্রহ করে আয়োজক কমিটির বুথ বা হেল্পলাইন ({helplinePhone}) এর মাধ্যমে পেমেন্ট সম্পন্ন করুন।
+                  </p>
+                )
+              ) : (
+                <p className="font-semibold text-amber-900">
+                  আপনার পেমেন্টের তথ্য যাচাইয়ের জন্য অপেক্ষমাণ রয়েছে। অনুমোদিত হলেই এই QR টিকিট সক্রিয় হবে।
+                </p>
+              )}
+            </div>
+          )}
+        </div>
+        <PersonalizedGreetingCard
+          state="PAYMENT_PENDING"
+          participantName={verifiedOwnerResult?.participant_name}
+          ticketIds={canonicalTicketId ? [canonicalTicketId] : []}
+          eventDateBn={eventDate}
+          venueBn={venue}
+        />
+      </div>
+    );
+  }
+
+  if (
+    ticket.status === "REVOKED" ||
+    ticket.status === "CANCELLED" ||
+    ticket.status === "EXPIRED" ||
+    ticket.canonical_state === "CANCELLED" ||
+    ticket.canonical_state === "EXPIRED"
+  ) {
+    const isExpired =
+      ticket.status === "EXPIRED" || ticket.canonical_state === "EXPIRED";
+    return (
+      <div className="mx-auto max-w-lg space-y-4">
+        <div
+          data-testid={
+            isExpired ? "qr-status-card-expired" : "qr-status-card-cancelled"
+          }
+          className="rounded-3xl border-2 border-slate-300 bg-slate-50 p-6 text-center shadow-md sm:p-8"
+        >
+          <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-2xl bg-slate-200 text-slate-700">
+            <Ban className="h-9 w-9" />
+          </div>
+          <span className="mt-3 inline-flex rounded-full border border-slate-300 bg-slate-200 px-3.5 py-1 text-xs font-extrabold text-slate-800">
+            {isExpired ? "EXPIRED • মেয়াদোত্তীর্ণ" : "CANCELLED • বাতিলকৃত"}
+          </span>
+          <h1 className="mt-3 text-xl font-bold text-slate-900 sm:text-2xl">
+            {isExpired
+              ? "এই টিকিটের মেয়াদোত্তীর্ণ হয়েছে"
+              : "এই টিকিটটি বাতিল করা হয়েছে"}
+          </h1>
+          {canonicalTicketId ? (
+            <p className="mt-1 font-mono text-sm font-bold text-slate-700">
+              Ticket ID: {canonicalTicketId}
+            </p>
+          ) : ticket.ticket_serial ? (
+            <p className="mt-1 font-mono text-sm font-bold text-slate-700">
+              টিকিট নং #{formatSerialBn(ticket.ticket_serial)}
+            </p>
+          ) : null}
+          <p className="mt-2 text-sm leading-relaxed text-slate-700">
+            {ticket.message_bn ||
+              "এই টিকিটটি বর্তমানে ব্যবহারের জন্য বৈধ নয়। প্রয়োজনে আয়োজক কমিটির সাথে যোগাযোগ করুন।"}
+          </p>
+          {helplinePhone && (
+            <p className="mt-3 inline-flex items-center gap-1.5 rounded-xl bg-white px-3.5 py-1.5 text-sm font-bold text-[#286B50] ring-1 ring-slate-200">
+              <Phone className="h-4 w-4" />
+              <span>হেল্পলাইন: {helplinePhone}</span>
+            </p>
+          )}
+          <div className="mt-6 flex flex-col gap-2.5 sm:flex-row sm:justify-center">
+            <Link
+              href="/register"
+              className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-2xl bg-[#286B50] px-5 text-sm font-bold text-white"
+            >
+              <Ticket className="h-4 w-4 text-[#F5C65D]" />
+              <span>নতুন রেজিস্ট্রেশন করুন</span>
+            </Link>
+            <Link
+              href="/"
+              className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-2xl border border-slate-300 bg-white px-5 text-sm font-bold text-slate-800"
+            >
+              <Home className="h-4 w-4" />
+              <span>মূল পাতায় ফিরে যান</span>
+            </Link>
+          </div>
+        </div>
+        <PersonalizedGreetingCard
+          state={isExpired ? "EXPIRED" : "CANCELLED"}
+          eventDateBn={eventDate}
+          venueBn={venue}
+        />
       </div>
     );
   }
@@ -149,13 +602,13 @@ export function PublicDigitalTicketView({
   const registrationStatus = ticket.registration_status || "PENDING";
   const paymentMeta = getPaymentBadgeMeta(paymentStatus);
   const qrUrl = ticket.qr_token ? buildTicketQrUrl(ticket.qr_token) : "";
-  const canonicalTicketId =
-    ticket.ticket_code || `SSDUP-${String(serial).padStart(4, "0")}`;
+  const effectiveTicketId =
+    canonicalTicketId || `SSDUP-${String(serial).padStart(4, "0")}`;
   const isPaid = paymentStatus === "PAID" || paymentStatus === "FREE";
   const greetingState = ticket.already_checked_in
     ? "CHECKED_IN"
     : ticket.ticket_inventory_status === "RESERVED" && !isPaid
-    ? "ASSIGNMENT_PENDING"
+    ? "PAYMENT_PENDING"
     : !isPaid
     ? "PAYMENT_PENDING"
     : "ASSIGNED";
@@ -205,12 +658,28 @@ export function PublicDigitalTicketView({
         <PersonalizedGreetingCard
           state={greetingState}
           participantName={ticket.name}
-          ticketIds={[canonicalTicketId]}
+          ticketIds={[effectiveTicketId]}
           checkedInAt={ticket.checked_in_at}
           eventDateBn={eventDate}
           venueBn={venue}
         />
       </div>
+      {isPaid && (
+        <div
+          data-testid="qr-status-card-sold"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border-2 border-red-300 bg-red-50 px-4 py-2.5 text-red-900 print:hidden"
+        >
+          <span className="inline-flex items-center gap-2 text-xs font-extrabold sm:text-sm">
+            <span className="rounded-full bg-red-600 px-2.5 py-0.5 text-[11px] font-extrabold text-white">
+              SOLD
+            </span>
+            <span>এই টিকিটটি ইতোমধ্যে বিক্রি হয়েছে।</span>
+          </span>
+          <span className="font-mono text-xs font-bold text-red-800">
+            নিবন্ধন অবস্থা: {getRegistrationStatusLabelBn(registrationStatus)}
+          </span>
+        </div>
+      )}
       <article className="overflow-hidden rounded-3xl border-2 border-[#286B50] bg-white shadow-xl">
         {/* Top Branded Header */}
         <header className="bg-gradient-to-br from-[#286B50] to-[#1D513C] p-4 text-white sm:p-6">

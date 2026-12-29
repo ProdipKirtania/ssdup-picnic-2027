@@ -21,7 +21,14 @@ export function SiteFooter({
       <div className="mx-auto max-w-5xl px-4 py-8 sm:px-6">
         <div className="flex flex-col gap-6 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex items-start gap-3">
-            <OrganizerLogo src={logoSrc} size={48} className="bg-white p-0.5" />
+            <Link
+              href="/"
+              title="মূল ল্যান্ডিং পেজে যান"
+              aria-label="মূল ল্যান্ডিং পেজে যান"
+              className="inline-flex shrink-0 rounded-full transition-transform hover:scale-105"
+            >
+              <OrganizerLogo src={logoSrc} size={48} className="bg-white p-0.5" />
+            </Link>
             <div>
               <h2 className="text-base font-bold text-[#F5C65D]">
                 {eventTitle}

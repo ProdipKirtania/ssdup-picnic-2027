@@ -9,11 +9,14 @@ import {
 } from "@/lib/picnic-countdown";
 
 export type GreetingDisplayState =
+  | "AVAILABLE"
+  | "BOOKED"
   | "ASSIGNED"
   | "CHECKED_IN"
   | "PAYMENT_PENDING"
   | "ASSIGNMENT_PENDING"
   | "CANCELLED"
+  | "EXPIRED"
   | "INVALID"
   | "REGISTRATION_CONFIRMED"
   | "REGISTRATION_PENDING";
@@ -44,13 +47,16 @@ export function PersonalizedGreetingCard({
   const cleanName = participantName?.trim() || "অতিথি";
 
   const toneClasses: Record<GreetingDisplayState, string> = {
+    AVAILABLE: "border-emerald-300 bg-gradient-to-br from-[#DFF0E3] to-white text-[#1B3A2B]",
+    BOOKED: "border-blue-300 bg-gradient-to-br from-blue-50 to-white text-blue-950",
     ASSIGNED: "border-[#286B50]/30 bg-gradient-to-br from-[#FFF8E9] to-[#DFF0E3]/65 text-[#1B3A2B]",
     REGISTRATION_CONFIRMED: "border-[#286B50]/30 bg-gradient-to-br from-[#FFF8E9] to-[#DFF0E3]/65 text-[#1B3A2B]",
     CHECKED_IN: "border-emerald-300 bg-gradient-to-br from-emerald-50 to-[#DFF0E3]/70 text-[#1B3A2B]",
     PAYMENT_PENDING: "border-amber-300 bg-gradient-to-br from-[#FFF8E9] to-amber-50 text-amber-950",
     ASSIGNMENT_PENDING: "border-amber-300 bg-gradient-to-br from-[#FFF8E9] to-amber-50 text-amber-950",
     REGISTRATION_PENDING: "border-amber-300 bg-gradient-to-br from-[#FFF8E9] to-amber-50 text-amber-950",
-    CANCELLED: "border-red-300 bg-red-50/80 text-red-950",
+    CANCELLED: "border-slate-300 bg-slate-50 text-slate-800",
+    EXPIRED: "border-slate-300 bg-slate-50 text-slate-800",
     INVALID: "border-red-300 bg-red-50/80 text-red-950",
   };
 
@@ -186,13 +192,37 @@ export function PersonalizedGreetingCard({
             </>
           )}
 
-          {state === "CANCELLED" && (
+          {state === "AVAILABLE" && (
             <>
-              <p className="text-base font-bold text-red-900 sm:text-lg">
-                টিকিট বাতিল করা হয়েছে
+              <p className="text-base font-bold text-[#286B50] sm:text-lg">
+                টিকিটটি বর্তমানে বিক্রির জন্য উপলব্ধ।
               </p>
               <p>
-                {participantName ? `প্রিয় ${cleanName}, ` : ""}দুঃখিত, এই টিকিটটি বাতিল বা ভয়েড করা হয়েছে। প্রয়োজনে আয়োজক কমিটির হেল্পলাইনে যোগাযোগ করুন।
+                আপনি অনলাইনে নিবন্ধন সম্পন্ন করে এই টিকিটটি সংগ্রহ করতে পারেন।
+              </p>
+            </>
+          )}
+
+          {state === "BOOKED" && (
+            <>
+              <p className="text-base font-bold text-blue-900 sm:text-lg">
+                {participantName ? `প্রিয় ${cleanName},` : "টিকিট বুকিং তথ্য"}
+              </p>
+              <p>
+                এই টিকিটটি ইতোমধ্যে বুক করা হয়েছে। নতুন করে একই টিকিট বুক করা যাবে না।
+              </p>
+            </>
+          )}
+
+          {(state === "CANCELLED" || state === "EXPIRED") && (
+            <>
+              <p className="text-base font-bold text-slate-900 sm:text-lg">
+                {state === "EXPIRED"
+                  ? "টিকিটের মেয়াদোত্তীর্ণ হয়েছে"
+                  : "টিকিট বাতিল করা হয়েছে"}
+              </p>
+              <p>
+                {participantName ? `প্রিয় ${cleanName}, ` : ""}দুঃখিত, এই টিকিটটি আর কার্যকর নয়। প্রয়োজনে আয়োজক কমিটির হেল্পলাইনে যোগাযোগ করুন।
               </p>
             </>
           )}
@@ -209,7 +239,7 @@ export function PersonalizedGreetingCard({
           )}
 
           {/* Event Date & Venue Details */}
-          {state !== "CANCELLED" && state !== "INVALID" && (
+          {state !== "CANCELLED" && state !== "EXPIRED" && state !== "INVALID" && (
             <div className="flex flex-wrap gap-x-4 gap-y-1 pt-1 text-xs font-semibold text-[#286B50] sm:text-sm">
               <span className="inline-flex items-center gap-1.5">
                 <CalendarDays className="h-4 w-4 shrink-0 text-[#B27B12]" />

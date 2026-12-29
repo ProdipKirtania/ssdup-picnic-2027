@@ -51,6 +51,7 @@ export async function getPublicDigitalTicketByToken(
   if (!cleanToken || cleanToken.length < 16) {
     return {
       status: "INVALID",
+      canonical_state: "INVALID",
       message_bn: "অবৈধ টিকিট লিংক! এই QR বা টিকিট কোডটি সঠিক নয়।",
     };
   }
@@ -61,32 +62,101 @@ export async function getPublicDigitalTicketByToken(
   }
 
   const tokenHash = hashToken(cleanToken);
-  const { data, error } = await supabase.rpc("get_public_ticket_by_token_hash", {
+  let { data, error } = await supabase.rpc("get_public_ticket_by_token_hash", {
     p_token_hash: tokenHash,
   });
 
-  if (error || !data || !data.found) {
+  if (!error && (!data || !data.found)) {
+    try {
+      const eventId = await getActiveEventIdFromSupabase(supabase);
+      await syncUnassignedSlotQrTokens(supabase, eventId);
+      const retry = await supabase.rpc("get_public_ticket_by_token_hash", {
+        p_token_hash: tokenHash,
+      });
+      data = retry.data;
+      error = retry.error;
+    } catch {
+      // Ignore sync error on fallback lookup
+    }
+  }
+
+  if (error || !data || !data.found || data.status === "INVALID") {
     return {
       status: "INVALID",
+      canonical_state: "INVALID",
       message_bn:
         "দুঃখিত, এই ডিজিটাল টিকিটটি সিস্টেমে পাওয়া যায়নি অথবা লিংকটি মেয়াদোত্তীর্ণ।",
     };
   }
 
-  if (data.status === "REVOKED") {
+  if (data.status === "AVAILABLE") {
     return {
-      status: "REVOKED",
-      message_bn:
-        "এই টিকিটটি বাতিল বা ভয়েড করা হয়েছে। প্রয়োজনে আয়োজক কমিটির সাথে যোগাযোগ করুন।",
-      ticket_serial: data.ticket_serial,
+      status: "AVAILABLE",
+      canonical_state: "AVAILABLE",
+      can_book: true,
+      requires_owner_verification: false,
+      message_bn: "টিকিটটি বর্তমানে বিক্রির জন্য উপলব্ধ।",
+      public_ticket_id: data.ticket_code || data.public_ticket_id,
       ticket_code: data.ticket_code || undefined,
-      tracking_code: data.tracking_code,
-      ticket_status: "REVOKED",
+      ticket_serial: Number(data.ticket_serial ?? 0),
+      ticket_inventory_status: "AVAILABLE",
+      qr_token: null,
     };
   }
 
-  let gateCheckedAt: string | null = null;
-  if (data.participant_id) {
+  if (data.status === "BOOKED" || data.status === "PAYMENT_PENDING") {
+    const reservedState = data.status as "BOOKED" | "PAYMENT_PENDING";
+    return {
+      status: reservedState,
+      canonical_state: reservedState,
+      can_book: false,
+      requires_owner_verification: true,
+      message_bn:
+        reservedState === "PAYMENT_PENDING"
+          ? "আপনার টিকিট বুক করা হয়েছে। অনুগ্রহ করে পেমেন্ট সম্পন্ন করুন।"
+          : "এই টিকিটটি ইতোমধ্যে বুক করা হয়েছে।",
+      public_ticket_id: data.ticket_code || data.public_ticket_id,
+      ticket_code: data.ticket_code || undefined,
+      ticket_serial: Number(data.ticket_serial ?? 0),
+      ticket_inventory_status: "RESERVED",
+      booking_status: data.booking_status || "BOOKED",
+      payment_status: data.payment_status || "UNPAID",
+      reserved_until: data.reserved_until ?? null,
+      payment_deadline_at: data.payment_deadline_at ?? data.reserved_until ?? null,
+      channel: data.channel || undefined,
+      qr_token: null,
+    };
+  }
+
+  if (
+    data.status === "EXPIRED" ||
+    data.status === "CANCELLED" ||
+    data.status === "REVOKED"
+  ) {
+    const isExpired = data.status === "EXPIRED";
+    const canonical = isExpired ? "EXPIRED" : "CANCELLED";
+    return {
+      status: canonical,
+      canonical_state: canonical,
+      can_book: false,
+      requires_owner_verification: false,
+      message_bn: isExpired
+        ? "এই টিকিট বুকিংয়ের মেয়াদোত্তীর্ণ হয়েছে। পুনরায় টিকিট সংগ্রহ করতে রেজিস্ট্রেশন করুন অথবা কমিটির সাথে যোগাযোগ করুন।"
+        : "এই টিকিটটি বাতিল করা হয়েছে এবং বর্তমানে ব্যবহারের জন্য বৈধ নয়।",
+      ticket_serial: Number(data.ticket_serial ?? 0),
+      ticket_code: data.ticket_code || undefined,
+      public_ticket_id: data.ticket_code || data.public_ticket_id || undefined,
+      ticket_inventory_status: data.ticket_inventory_status || "CANCELLED",
+      booking_status: data.booking_status || undefined,
+      expired_at: data.expired_at ?? null,
+      expiry_reason: data.expiry_reason || "",
+      ticket_status: "REVOKED",
+      qr_token: null,
+    };
+  }
+
+  let gateCheckedAt: string | null = data.checked_in_at ?? null;
+  if (!gateCheckedAt && data.participant_id) {
     const { data: chk } = await supabase
       .from("event_checkins")
       .select("device_timestamp")
@@ -100,6 +170,10 @@ export async function getPublicDigitalTicketByToken(
 
   return {
     status: "ACTIVE",
+    canonical_state: "SOLD",
+    can_book: false,
+    requires_owner_verification: false,
+    message_bn: "এই টিকিটটি ইতোমধ্যে বিক্রি হয়েছে।",
     participant_id: data.participant_id || undefined,
     public_ticket_id:
       data.ticket_code ||
@@ -107,7 +181,7 @@ export async function getPublicDigitalTicketByToken(
       `SSDUP-${String(Number(data.ticket_serial)).padStart(4, "0")}`,
     ticket_serial: Number(data.ticket_serial),
     ticket_code: data.ticket_code || undefined,
-    ticket_inventory_status: data.ticket_inventory_status || undefined,
+    ticket_inventory_status: data.ticket_inventory_status || "SOLD",
     reserved_until: data.reserved_until ?? null,
     tracking_code: data.tracking_code,
     name: data.name,
@@ -116,6 +190,8 @@ export async function getPublicDigitalTicketByToken(
     food_preference: data.food_preference,
     tshirt_size: data.tshirt_size,
     channel: data.channel,
+    booking_status: data.booking_status || "CONFIRMED",
+    payment_deadline_at: data.payment_deadline_at ?? null,
     registration_status: data.registration_status,
     payment_status: data.payment_status,
     due_amount: Number(data.due_amount ?? 0),
@@ -133,18 +209,152 @@ export async function getPublicDigitalTicketByToken(
 export async function verifyTicketQrToken(
   rawInput: string
 ): Promise<QrVerificationResult> {
-  const cleanToken = extractQrTokenFromInput(rawInput);
-  if (!cleanToken) {
+  const trimmedRaw = rawInput.trim();
+  const cleanToken = extractQrTokenFromInput(trimmedRaw);
+  const isManualCode = /^ssdup-?\d{1,4}$/i.test(trimmedRaw);
+
+  if (!trimmedRaw || (!isManualCode && !cleanToken)) {
     return {
       valid: false,
       status: "INVALID",
-      message_bn: "QR টোকেন খালি রাখা যাবে না।",
+      canonical_state: "INVALID",
+      message_bn: "QR টোকেন বা Ticket ID খালি রাখা যাবে না।",
     };
   }
 
   const supabase = getSupabaseServerClient();
   if (!supabase) {
-    return verifyMockQrToken(cleanToken);
+    return verifyMockQrToken(trimmedRaw);
+  }
+
+  if (isManualCode) {
+    const cleanCode = normalizeTicketId(trimmedRaw);
+    const eventId = await getActiveEventIdFromSupabase(supabase);
+    try {
+      await supabase.rpc("sweep_expired_ticket_reservations", {
+        p_event_id: eventId,
+      });
+    } catch {
+      // ignore if RPC not yet deployed
+    }
+    const { data: inv } = await supabase
+      .from("ticket_inventory")
+      .select("*")
+      .eq("event_id", eventId)
+      .eq("ticket_code", cleanCode)
+      .maybeSingle();
+    if (!inv) {
+      return {
+        valid: false,
+        status: "INVALID",
+        canonical_state: "INVALID",
+        message_bn: `অবৈধ Ticket ID (${cleanCode})! এটি অনুমোদিত ৫০০ টিকিটের তালিকায় নেই।`,
+      };
+    }
+    if (inv.inventory_status === "AVAILABLE") {
+      return {
+        valid: true,
+        status: "AVAILABLE",
+        canonical_state: "AVAILABLE",
+        ticket_code: inv.ticket_code,
+        ticket_serial: inv.ticket_seq,
+        can_book: true,
+        message_bn: "টিকিটটি বর্তমানে বিক্রির জন্য উপলব্ধ।",
+      };
+    }
+    const [{ data: reg }, { data: part }] = await Promise.all([
+      inv.registration_id
+        ? supabase.from("registrations").select("*").eq("id", inv.registration_id).maybeSingle()
+        : Promise.resolve({ data: null }),
+      inv.participant_id
+        ? supabase.from("participants").select("*").eq("id", inv.participant_id).maybeSingle()
+        : Promise.resolve({ data: null }),
+    ]);
+    const family =
+      part?.family_id
+        ? (await supabase.from("families").select("tracking_code").eq("id", part.family_id).maybeSingle()).data
+        : null;
+
+    if (
+      inv.inventory_status === "CANCELLED" ||
+      reg?.registration_status === "VOID" ||
+      reg?.registration_status === "REJECTED"
+    ) {
+      const isExp = reg?.booking_status === "EXPIRED" || Boolean(reg?.expiry_reason);
+      return {
+        valid: false,
+        status: isExp ? "EXPIRED" : "CANCELLED",
+        canonical_state: isExp ? "EXPIRED" : "CANCELLED",
+        ticket_code: inv.ticket_code,
+        ticket_serial: inv.ticket_seq,
+        booking_status: reg?.booking_status ?? null,
+        can_book: false,
+        message_bn: isExp
+          ? "এই টিকিট বুকিংয়ের মেয়াদোত্তীর্ণ হয়েছে।"
+          : "এই টিকিটটি বাতিল করা হয়েছে এবং বর্তমানে ব্যবহারের জন্য বৈধ নয়।",
+      };
+    }
+
+    const isPendingReserve =
+      inv.inventory_status === "RESERVED" ||
+      (reg && reg.payment_status !== "PAID" && reg.payment_status !== "FREE");
+    const isPaymentPending = Boolean(
+      reg &&
+        (reg.payment_status === "PENDING_VERIFICATION" ||
+          reg.payment_status === "PARTIAL" ||
+          reg.payment_status === "REJECTED" ||
+          reg.booking_status === "PENDING_VERIFICATION" ||
+          (reg.payment_status === "UNPAID" &&
+            Boolean(reg.payment_deadline_at) &&
+            (reg.channel === "ONLINE_SELF" || reg.channel === "ONLINE")))
+    );
+    const participantPayload = part
+      ? {
+          participant_id: part.id,
+          name: part.name,
+          ticket_serial: inv.ticket_seq,
+          ticket_code: inv.ticket_code,
+          ticket_inventory_status: inv.inventory_status,
+          tracking_code: family?.tracking_code || "",
+          channel: reg?.channel || "ONLINE_SELF",
+          age_category_label_bn: part.age_category_label_bn || "",
+          food_preference: part.food_preference || "আমিষ",
+          tshirt_size: part.tshirt_size || "NONE",
+          registration_status: reg?.registration_status || "PENDING",
+          payment_status: reg?.payment_status,
+        }
+      : undefined;
+
+    if (isPendingReserve) {
+      const reservedSt = isPaymentPending ? "PAYMENT_PENDING" : "BOOKED";
+      return {
+        valid: false,
+        status: reservedSt,
+        canonical_state: reservedSt,
+        ticket_code: inv.ticket_code,
+        ticket_serial: inv.ticket_seq,
+        booking_status: reg?.booking_status || "BOOKED",
+        payment_deadline_at: reg?.payment_deadline_at ?? inv.reserved_until ?? null,
+        can_book: false,
+        message_bn:
+          reservedSt === "PAYMENT_PENDING"
+            ? "আপনার টিকিট বুক করা হয়েছে। অনুগ্রহ করে পেমেন্ট সম্পন্ন করুন।"
+            : "এই টিকিটটি ইতোমধ্যে বুক করা হয়েছে।",
+        participant: participantPayload,
+      };
+    }
+
+    return {
+      valid: true,
+      status: "ACTIVE",
+      canonical_state: "SOLD",
+      ticket_code: inv.ticket_code,
+      ticket_serial: inv.ticket_seq,
+      booking_status: reg?.booking_status || "CONFIRMED",
+      can_book: false,
+      message_bn: "এই টিকিটটি ইতোমধ্যে বিক্রি হয়েছে। (বৈধ ডিজিটাল টিকিট)",
+      participant: participantPayload,
+    };
   }
 
   const ticket = await getPublicDigitalTicketByToken(cleanToken);
@@ -152,13 +362,48 @@ export async function verifyTicketQrToken(
     return {
       valid: false,
       status: "INVALID",
+      canonical_state: "INVALID",
       message_bn: ticket.message_bn || "অবৈধ বা ভুয়া QR কোড!",
     };
   }
-  if (ticket.status === "REVOKED") {
+  if (ticket.status === "AVAILABLE") {
+    return {
+      valid: true,
+      status: "AVAILABLE",
+      canonical_state: "AVAILABLE",
+      ticket_code: ticket.ticket_code,
+      ticket_serial: ticket.ticket_serial,
+      can_book: true,
+      message_bn: ticket.message_bn || "টিকিটটি বর্তমানে বিক্রির জন্য উপলব্ধ।",
+    };
+  }
+  if (ticket.status === "BOOKED" || ticket.status === "PAYMENT_PENDING") {
     return {
       valid: false,
-      status: "REVOKED",
+      status: ticket.status,
+      canonical_state: ticket.status,
+      ticket_code: ticket.ticket_code,
+      ticket_serial: ticket.ticket_serial,
+      booking_status: ticket.booking_status ?? null,
+      payment_deadline_at: ticket.payment_deadline_at ?? null,
+      can_book: false,
+      message_bn: ticket.message_bn || "এই টিকিটটি ইতোমধ্যে বুক করা হয়েছে।",
+    };
+  }
+  if (
+    ticket.status === "CANCELLED" ||
+    ticket.status === "EXPIRED" ||
+    ticket.status === "REVOKED"
+  ) {
+    const canonical = ticket.status === "EXPIRED" ? "EXPIRED" : "CANCELLED";
+    return {
+      valid: false,
+      status: canonical,
+      canonical_state: canonical,
+      ticket_code: ticket.ticket_code,
+      ticket_serial: ticket.ticket_serial,
+      booking_status: ticket.booking_status ?? null,
+      can_book: false,
       message_bn:
         ticket.message_bn ||
         "সতর্কতা: এই টিকিট ও QR কোড বাতিল (REVOKED/VOID) করা হয়েছে!",
@@ -168,7 +413,12 @@ export async function verifyTicketQrToken(
   return {
     valid: true,
     status: "ACTIVE",
-    message_bn: "বৈধ ডিজিটাল টিকিট যাচাই সফল হয়েছে।",
+    canonical_state: "SOLD",
+    ticket_code: ticket.ticket_code,
+    ticket_serial: ticket.ticket_serial,
+    booking_status: ticket.booking_status ?? "CONFIRMED",
+    can_book: false,
+    message_bn: "এই টিকিটটি ইতোমধ্যে বিক্রি হয়েছে। (বৈধ ডিজিটাল টিকিট)",
     participant: {
       participant_id: ticket.participant_id || "",
       name: ticket.name || "",
@@ -1117,23 +1367,66 @@ export function resolvePublicTicketDisplayState(
   ticket: PublicDigitalTicketData
 ): {
   display_state: PublicTicketDisplayState;
+  canonical_state: "AVAILABLE" | "BOOKED" | "PAYMENT_PENDING" | "SOLD" | "CANCELLED" | "EXPIRED" | "INVALID";
   status_label_bn: string;
 } {
-  if (ticket.status === "INVALID") {
-    return { display_state: "INVALID", status_label_bn: "অবৈধ টিকিট (Invalid)" };
+  if (ticket.status === "INVALID" || ticket.canonical_state === "INVALID") {
+    return {
+      display_state: "INVALID",
+      canonical_state: "INVALID",
+      status_label_bn: "অবৈধ টিকিট (Invalid)",
+    };
+  }
+  if (ticket.status === "AVAILABLE" || ticket.canonical_state === "AVAILABLE") {
+    return {
+      display_state: "AVAILABLE",
+      canonical_state: "AVAILABLE",
+      status_label_bn: "উপলব্ধ (AVAILABLE)",
+    };
+  }
+  if (ticket.status === "EXPIRED" || ticket.canonical_state === "EXPIRED") {
+    return {
+      display_state: "EXPIRED",
+      canonical_state: "EXPIRED",
+      status_label_bn: "মেয়াদোত্তীর্ণ (EXPIRED)",
+    };
   }
   if (
+    ticket.status === "CANCELLED" ||
     ticket.status === "REVOKED" ||
+    ticket.canonical_state === "CANCELLED" ||
     ticket.ticket_status === "REVOKED" ||
     ticket.registration_status === "VOID" ||
     ticket.registration_status === "REJECTED" ||
     ticket.ticket_inventory_status === "CANCELLED"
   ) {
-    return { display_state: "CANCELLED", status_label_bn: "বাতিলকৃত (Cancelled)" };
+    return {
+      display_state: "CANCELLED",
+      canonical_state: "CANCELLED",
+      status_label_bn: "বাতিলকৃত (CANCELLED)",
+    };
+  }
+  if (ticket.status === "BOOKED" || ticket.canonical_state === "BOOKED") {
+    return {
+      display_state: "BOOKED",
+      canonical_state: "BOOKED",
+      status_label_bn: "বুক করা হয়েছে (BOOKED)",
+    };
+  }
+  if (
+    ticket.status === "PAYMENT_PENDING" ||
+    ticket.canonical_state === "PAYMENT_PENDING"
+  ) {
+    return {
+      display_state: "PAYMENT_PENDING",
+      canonical_state: "PAYMENT_PENDING",
+      status_label_bn: "পেমেন্ট অপেক্ষমাণ (PAYMENT PENDING)",
+    };
   }
   if (ticket.already_checked_in) {
     return {
       display_state: "CHECKED_IN",
+      canonical_state: "SOLD",
       status_label_bn: "চেক-ইন সম্পন্ন (Already Checked-in)",
     };
   }
@@ -1141,27 +1434,32 @@ export function resolvePublicTicketDisplayState(
     ticket.payment_status === "PAID" || ticket.payment_status === "FREE";
   if (ticket.ticket_inventory_status === "RESERVED" && !isPaid) {
     return {
-      display_state: "ASSIGNMENT_PENDING",
-      status_label_bn: "টিকিট বরাদ্দ অপেক্ষমাণ (Assignment Pending)",
+      display_state: "PAYMENT_PENDING",
+      canonical_state: "PAYMENT_PENDING",
+      status_label_bn: "পেমেন্ট অপেক্ষমাণ (PAYMENT PENDING)",
     };
   }
   if (!isPaid) {
     return {
       display_state: "PAYMENT_PENDING",
-      status_label_bn: "পেমেন্ট অপেক্ষমাণ (Payment Pending)",
+      canonical_state: "PAYMENT_PENDING",
+      status_label_bn: "পেমেন্ট অপেক্ষমাণ (PAYMENT PENDING)",
     };
   }
   return {
     display_state: "ASSIGNED",
-    status_label_bn: "নিশ্চিতকৃত (Assigned / Confirmed)",
+    canonical_state: "SOLD",
+    status_label_bn: "বিক্রিত / নিশ্চিতকৃত (SOLD)",
   };
 }
 
 export function toPublicTicketSearchResult(
-  ticket: PublicDigitalTicketData
+  ticket: PublicDigitalTicketData,
+  options?: { ownerVerified?: boolean }
 ): PublicTicketSearchResult | null {
   if (ticket.status === "INVALID") return null;
-  const { display_state, status_label_bn } =
+  const ownerVerified = Boolean(options?.ownerVerified);
+  const { display_state, canonical_state, status_label_bn } =
     resolvePublicTicketDisplayState(ticket);
   const serial = Number(ticket.ticket_serial ?? 0);
   const ticketId =
@@ -1169,28 +1467,50 @@ export function toPublicTicketSearchResult(
     ticket.public_ticket_id ||
     `SSDUP-${String(serial).padStart(4, "0")}`;
 
+  // Protect PII strictly for unverified QR scans on AVAILABLE / BOOKED / PAYMENT_PENDING / CANCELLED / EXPIRED
+  const isProtectedNonSold =
+    canonical_state === "AVAILABLE" ||
+    canonical_state === "CANCELLED" ||
+    canonical_state === "EXPIRED" ||
+    ((canonical_state === "BOOKED" || canonical_state === "PAYMENT_PENDING") &&
+      !ownerVerified);
+
   return {
     found: true,
     display_state,
+    canonical_state,
     status_label_bn,
     message_bn: ticket.message_bn || status_label_bn,
     ticket_id: ticketId,
     ticket_serial: serial,
-    participant_name: ticket.name || "অতিথি",
-    age_category_label_bn: ticket.age_category_label_bn || "",
-    food_preference: ticket.food_preference || "আমিষ",
-    tshirt_size: ticket.tshirt_size || "NONE",
+    participant_name: isProtectedNonSold ? "" : ticket.name || "অতিথি",
+    age_category_label_bn: isProtectedNonSold
+      ? ""
+      : ticket.age_category_label_bn || "",
+    food_preference: isProtectedNonSold
+      ? "আমিষ"
+      : ticket.food_preference || "আমিষ",
+    tshirt_size: isProtectedNonSold ? "NONE" : ticket.tshirt_size || "NONE",
     registration_status: ticket.registration_status || "PENDING",
     payment_status: ticket.payment_status || "UNPAID",
+    booking_status: ticket.booking_status ?? null,
+    payment_deadline_at: ticket.payment_deadline_at ?? ticket.reserved_until ?? null,
+    can_book: canonical_state === "AVAILABLE",
+    requires_owner_verification:
+      (canonical_state === "BOOKED" || canonical_state === "PAYMENT_PENDING") &&
+      !ownerVerified,
     ticket_inventory_status: ticket.ticket_inventory_status,
     ticket_status: ticket.ticket_status || "ACTIVE",
-    already_checked_in: Boolean(ticket.already_checked_in),
-    checked_in_at: ticket.checked_in_at ?? null,
-    due_amount: Number(ticket.due_amount ?? 0),
-    fee_snapshot: Number(ticket.fee_snapshot ?? 0),
-    qr_token: display_state === "CANCELLED" ? null : ticket.qr_token ?? null,
-    photo_url: ticket.photo_url ?? null,
-    photo_status: ticket.photo_status ?? "NONE",
+    already_checked_in: isProtectedNonSold ? false : Boolean(ticket.already_checked_in),
+    checked_in_at: isProtectedNonSold ? null : ticket.checked_in_at ?? null,
+    due_amount: isProtectedNonSold ? 0 : Number(ticket.due_amount ?? 0),
+    fee_snapshot: isProtectedNonSold ? 0 : Number(ticket.fee_snapshot ?? 0),
+    qr_token:
+      isProtectedNonSold || display_state === "CANCELLED" || display_state === "EXPIRED"
+        ? null
+        : ticket.qr_token ?? null,
+    photo_url: isProtectedNonSold ? null : ticket.photo_url ?? null,
+    photo_status: isProtectedNonSold ? "NONE" : ticket.photo_status ?? "NONE",
   };
 }
 
@@ -1204,10 +1524,18 @@ export async function searchPublicTicketByIdAndPhone(
 
   if (!supabase) {
     const raw = findMockTicketByCodeAndPhone(cleanCode, cleanMobile);
-    return raw ? toPublicTicketSearchResult(raw) : null;
+    return raw ? toPublicTicketSearchResult(raw, { ownerVerified: true }) : null;
   }
 
   const eventId = await getActiveEventIdFromSupabase(supabase);
+  try {
+    await supabase.rpc("sweep_expired_ticket_reservations", {
+      p_event_id: eventId,
+    });
+  } catch {
+    // ignore if RPC missing
+  }
+
   const { data: inv } = await supabase
     .from("ticket_inventory")
     .select("*")
@@ -1258,13 +1586,28 @@ export async function searchPublicTicketByIdAndPhone(
     reg.registration_status === "REJECTED" ||
     inv?.inventory_status === "CANCELLED";
 
+  const isExpired = isRevoked && (reg.booking_status === "EXPIRED" || Boolean(reg.expiry_reason));
+  const isPaid = reg.payment_status === "PAID" || reg.payment_status === "FREE";
+  const isPaymentPending =
+    !isPaid &&
+    (reg.payment_status === "PENDING_VERIFICATION" ||
+      reg.payment_status === "PARTIAL" ||
+      reg.payment_status === "REJECTED" ||
+      reg.booking_status === "PENDING_VERIFICATION" ||
+      (reg.payment_status === "UNPAID" &&
+        Boolean(reg.payment_deadline_at) &&
+        (reg.channel === "ONLINE_SELF" || reg.channel === "ONLINE")));
+
   const digitalData: PublicDigitalTicketData = isRevoked
     ? {
-        status: "REVOKED",
-        message_bn:
-          "এই টিকিটটি বাতিল বা ভয়েড করা হয়েছে। প্রয়োজনে আয়োজক কমিটির সাথে যোগাযোগ করুন।",
+        status: isExpired ? "EXPIRED" : "CANCELLED",
+        canonical_state: isExpired ? "EXPIRED" : "CANCELLED",
+        message_bn: isExpired
+          ? "এই টিকিট বুকিংয়ের মেয়াদোত্তীর্ণ হয়েছে।"
+          : "এই টিকিটটি বাতিল বা ভয়েড করা হয়েছে। প্রয়োজনে আয়োজক কমিটির সাথে যোগাযোগ করুন।",
         ticket_serial: part.ticket_serial ?? inv?.ticket_seq ?? 0,
         ticket_code: cleanCode,
+        public_ticket_id: cleanCode,
         name: part.name,
         registration_status: reg.registration_status,
         payment_status: reg.payment_status,
@@ -1275,13 +1618,21 @@ export async function searchPublicTicketByIdAndPhone(
         qr_token: null,
       }
     : {
-        status: "ACTIVE",
+        status: isPaid ? "ACTIVE" : isPaymentPending ? "PAYMENT_PENDING" : "BOOKED",
+        canonical_state: isPaid ? "SOLD" : isPaymentPending ? "PAYMENT_PENDING" : "BOOKED",
+        message_bn: isPaid
+          ? "এই টিকিটটি ইতোমধ্যে বিক্রি হয়েছে।"
+          : isPaymentPending
+            ? "আপনার টিকিট বুক করা হয়েছে। অনুগ্রহ করে পেমেন্ট সম্পন্ন করুন।"
+            : "এই টিকিটটি ইতোমধ্যে বুক করা হয়েছে।",
         participant_id: part.id,
         public_ticket_id: cleanCode,
         ticket_serial: part.ticket_serial ?? inv?.ticket_seq ?? 0,
         ticket_code: cleanCode,
         ticket_inventory_status: inv?.inventory_status,
         reserved_until: inv?.reserved_until ?? null,
+        booking_status: reg.booking_status || undefined,
+        payment_deadline_at: reg.payment_deadline_at ?? inv?.reserved_until ?? null,
         tracking_code: family.tracking_code,
         name: part.name,
         age_category_label_bn: part.age_category_label_bn,
@@ -1300,7 +1651,7 @@ export async function searchPublicTicketByIdAndPhone(
         photo_status: part.photo_status || "NONE",
       };
 
-  return toPublicTicketSearchResult(digitalData);
+  return toPublicTicketSearchResult(digitalData, { ownerVerified: true });
 }
 
 export async function verifyPublicTicketByQr(rawToken: string): Promise<{
@@ -1326,7 +1677,7 @@ export async function verifyPublicTicketByQr(rawToken: string): Promise<{
     };
   }
 
-  const mapped = toPublicTicketSearchResult(raw);
+  const mapped = toPublicTicketSearchResult(raw, { ownerVerified: false });
   if (!mapped) {
     return {
       valid: false,
@@ -1336,7 +1687,7 @@ export async function verifyPublicTicketByQr(rawToken: string): Promise<{
   }
 
   return {
-    valid: mapped.display_state !== "CANCELLED",
+    valid: mapped.display_state !== "CANCELLED" && mapped.display_state !== "EXPIRED",
     ticket: mapped,
     message_bn: mapped.message_bn,
   };

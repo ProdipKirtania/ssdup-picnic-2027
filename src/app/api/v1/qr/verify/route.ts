@@ -10,10 +10,11 @@ export async function POST(req: NextRequest) {
   const token = typeof body?.token === "string" ? body.token : "";
 
   const result = await verifyTicketQrToken(token);
-  if (!result.valid) {
-    return NextResponse.json(result, {
-      status: result.status === "REVOKED" ? 410 : 404,
-    });
+  if (result.status === "INVALID") {
+    return NextResponse.json(result, { status: 404 });
+  }
+  if (result.status === "REVOKED") {
+    return NextResponse.json(result, { status: 410 });
   }
 
   return NextResponse.json(result, { status: 200 });

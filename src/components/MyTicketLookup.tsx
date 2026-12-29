@@ -50,16 +50,24 @@ const STATUS_BADGE_META: Record<
   PublicTicketSearchResult["display_state"],
   { label: string; cls: string }
 > = {
+  AVAILABLE: {
+    label: "উপলব্ধ (AVAILABLE)",
+    cls: "border-emerald-400 bg-emerald-100 text-emerald-900",
+  },
+  BOOKED: {
+    label: "বুক করা হয়েছে (BOOKED)",
+    cls: "border-blue-300 bg-blue-100 text-blue-900",
+  },
   ASSIGNED: {
-    label: "নিশ্চিতকৃত (Assigned / Confirmed)",
-    cls: "border-emerald-300 bg-emerald-100 text-emerald-900",
+    label: "বিক্রিত / নিশ্চিতকৃত (SOLD)",
+    cls: "border-red-300 bg-red-100 text-red-900",
   },
   CHECKED_IN: {
     label: "চেক-ইন সম্পন্ন (Already Checked-in)",
     cls: "border-teal-300 bg-teal-100 text-teal-900",
   },
   PAYMENT_PENDING: {
-    label: "পেমেন্ট অপেক্ষমাণ (Payment Pending)",
+    label: "পেমেন্ট অপেক্ষমাণ (PAYMENT PENDING)",
     cls: "border-amber-300 bg-amber-100 text-amber-950",
   },
   ASSIGNMENT_PENDING: {
@@ -67,8 +75,12 @@ const STATUS_BADGE_META: Record<
     cls: "border-amber-300 bg-amber-100 text-amber-950",
   },
   CANCELLED: {
-    label: "বাতিলকৃত (Cancelled)",
-    cls: "border-red-300 bg-red-100 text-red-900",
+    label: "বাতিলকৃত (CANCELLED)",
+    cls: "border-slate-300 bg-slate-200 text-slate-800",
+  },
+  EXPIRED: {
+    label: "মেয়াদোত্তীর্ণ (EXPIRED)",
+    cls: "border-slate-300 bg-slate-200 text-slate-800",
   },
   INVALID: {
     label: "অবৈধ টিকিট (Invalid Ticket)",
@@ -108,6 +120,9 @@ export function MyTicketLookup({
   const [payBusy, setPayBusy] = useState(false);
   const [payError, setPayError] = useState<string | null>(null);
   const [paySuccessMsg, setPaySuccessMsg] = useState<string | null>(null);
+  const [ownerVerifyMobile, setOwnerVerifyMobile] = useState("");
+  const [ownerVerifyBusy, setOwnerVerifyBusy] = useState(false);
+  const [ownerVerifyError, setOwnerVerifyError] = useState<string | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -617,7 +632,7 @@ export function MyTicketLookup({
           {/* Personalized Greeting & Dynamic Countdown */}
           <PersonalizedGreetingCard
             state={result.display_state}
-            participantName={result.participant_name}
+            participantName={result.participant_name || undefined}
             ticketIds={
               result.display_state === "ASSIGNMENT_PENDING"
                 ? []
@@ -628,95 +643,294 @@ export function MyTicketLookup({
             venueBn={venue}
           />
 
-          {/* Ticket Actions Toolbar */}
-          {result.display_state !== "CANCELLED" &&
-            result.display_state !== "ASSIGNMENT_PENDING" && (
-              <div className="flex flex-wrap gap-2 print:hidden">
-                {result.qr_token && (
-                  <>
-                    <Link
-                      href={buildTicketPublicPath(result.qr_token)}
-                      className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[#286B50] px-4 text-xs font-bold text-white hover:bg-[#1E533E]"
-                    >
-                      <ExternalLink className="h-4 w-4 text-[#F5C65D]" />
-                      <span>View Ticket</span>
-                    </Link>
-                    <button
-                      type="button"
-                      disabled={downloadingPdf}
-                      onClick={() => handleDownloadPdf(result)}
-                      className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[#1E3A8A] px-4 text-xs font-bold text-white hover:bg-[#172554] disabled:opacity-60"
-                    >
-                      <Download className="h-4 w-4 text-amber-300" />
-                      <span>
-                        {downloadingPdf
-                          ? "PDF তৈরি হচ্ছে..."
-                          : "Download Ticket PDF"}
-                      </span>
-                    </button>
-                  </>
-                )}
-                <button
-                  type="button"
-                  onClick={() => window.print()}
-                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-4 text-xs font-bold text-slate-800 hover:bg-slate-50"
+          {/* AVAILABLE State Card (Green) */}
+          {result.display_state === "AVAILABLE" && (
+            <div className="space-y-3 rounded-2xl border-2 border-emerald-400 bg-emerald-50/90 p-5 text-emerald-950 print:hidden">
+              <p className="text-base font-extrabold">
+                টিকিটটি বর্তমানে বিক্রির জন্য উপলব্ধ।
+              </p>
+              <p className="text-xs leading-relaxed text-emerald-900">
+                Ticket ID <span className="font-mono font-bold">{result.ticket_id}</span> এখনো বুক করা হয়নি। অনলাইনে নিবন্ধন করে এই টিকিটটি সংগ্রহ করতে পারেন।
+              </p>
+              <Link
+                href="/register"
+                className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-[#286B50] px-5 text-xs font-bold text-white hover:bg-[#1E533E]"
+              >
+                <span>টিকিট বুক / রেজিস্ট্রেশন করুন</span>
+              </Link>
+            </div>
+          )}
+
+          {/* BOOKED State Card (Blue) */}
+          {result.display_state === "BOOKED" && (
+            <div className="space-y-3 rounded-2xl border-2 border-blue-300 bg-blue-50 p-5 text-blue-950 print:hidden">
+              <p className="text-base font-extrabold">
+                এই টিকিটটি ইতোমধ্যে বুক করা হয়েছে।
+              </p>
+              <p className="text-xs leading-relaxed text-blue-900">
+                Ticket ID <span className="font-mono font-bold">{result.ticket_id}</span>
+                {result.booking_status ? ` • অবস্থা: ${result.booking_status}` : ""}।
+                নিরাপত্তার কারণে বুকিংকারীর ব্যক্তিগত তথ্য অপরিচিত স্ক্যানারের কাছে গোপন রাখা হয়েছে।
+              </p>
+              {result.requires_owner_verification && (
+                <form
+                  onSubmit={async (e) => {
+                    e.preventDefault();
+                    setOwnerVerifyBusy(true);
+                    setOwnerVerifyError(null);
+                    try {
+                      const res = await fetch("/api/v1/tickets/search", {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({
+                          ticket_id: result.ticket_id,
+                          mobile: ownerVerifyMobile.trim(),
+                        }),
+                      });
+                      const data = await res.json();
+                      if (!res.ok || !data?.ticket) {
+                        setOwnerVerifyError(
+                          data?.message_bn || "প্রদত্ত মোবাইল নম্বরটি মেলেনি।"
+                        );
+                        return;
+                      }
+                      setMobile(ownerVerifyMobile.trim());
+                      setResult(data.ticket as PublicTicketSearchResult);
+                    } catch {
+                      setOwnerVerifyError("যাচাই করতে সমস্যা হয়েছে।");
+                    } finally {
+                      setOwnerVerifyBusy(false);
+                    }
+                  }}
+                  className="flex flex-col gap-2 rounded-xl border border-blue-200 bg-white p-3 sm:flex-row"
                 >
-                  <Printer className="h-4 w-4" />
-                  <span>Print Ticket</span>
-                </button>
-              </div>
-            )}
+                  <input
+                    type="tel"
+                    required
+                    value={ownerVerifyMobile}
+                    onChange={(e) => setOwnerVerifyMobile(e.target.value)}
+                    placeholder="নিজের বুকিং দেখতে নিবন্ধিত মোবাইল নম্বর দিন"
+                    className="min-h-[40px] flex-1 rounded-lg border border-slate-300 px-3 text-xs"
+                  />
+                  <button
+                    type="submit"
+                    disabled={ownerVerifyBusy}
+                    className="min-h-[40px] rounded-lg bg-[#286B50] px-4 text-xs font-bold text-white"
+                  >
+                    {ownerVerifyBusy ? "যাচাই হচ্ছে..." : "মালিকানা যাচাই করুন"}
+                  </button>
+                  {ownerVerifyError && (
+                    <p className="text-xs font-bold text-red-700 sm:self-center">
+                      {ownerVerifyError}
+                    </p>
+                  )}
+                </form>
+              )}
+            </div>
+          )}
 
-          {/* Detailed Digital Ticket Card (shown unless cancelled/unassigned) */}
-          {result.display_state !== "CANCELLED" &&
-            result.display_state !== "ASSIGNMENT_PENDING" && (
-              <DigitalTicketCard
-                logoSrc={logoSrc}
-                eventTitle={eventTitle}
-                organizerName={organizerName}
-                eventDate={eventDate}
-                venue={venue}
-                helplinePhone={helplinePhone}
-                trackingCode={result.ticket_id}
-                registrationStatus={result.registration_status}
-                paymentStatus={result.payment_status}
-                dueAmount={result.due_amount}
-                participant={{
-                  id: result.ticket_id,
-                  name: result.participant_name,
-                  age_category_label_bn: result.age_category_label_bn,
-                  fee_snapshot: result.fee_snapshot,
-                  food_preference: result.food_preference,
-                  tshirt_size: result.tshirt_size,
-                  ticket_serial: result.ticket_serial,
-                  ticket_code: result.ticket_id,
-                  ticket_inventory_status: result.ticket_inventory_status,
-                  qr_token: result.qr_token,
-                  ticket_status: result.ticket_status,
-                  photo_url: result.photo_url,
-                  photo_status: result.photo_status,
-                }}
-              />
-            )}
-
-          {result.display_state === "ASSIGNMENT_PENDING" && (
-            <div className="space-y-4 rounded-2xl border border-amber-200 bg-amber-50 p-4 text-xs text-amber-950 print:hidden">
-              <div>
-                <p className="font-bold">
-                  অপেক্ষমাণ তথ্য: {result.participant_name} • বকেয়া / ফি:{" "}
-                  {formatBdt(result.due_amount || result.fee_snapshot, true)}
+          {/* CANCELLED / EXPIRED State Card (Neutral Grey) */}
+          {(result.display_state === "CANCELLED" ||
+            result.display_state === "EXPIRED") && (
+            <div className="space-y-3 rounded-2xl border-2 border-slate-300 bg-slate-100 p-5 text-slate-800 print:hidden">
+              <p className="text-base font-extrabold text-slate-900">
+                {result.display_state === "EXPIRED"
+                  ? "এই টিকিট বুকিংয়ের মেয়াদোত্তীর্ণ হয়েছে।"
+                  : "এই টিকিটটি বাতিল করা হয়েছে এবং ব্যবহারের জন্য বৈধ নয়।"}
+              </p>
+              {helplinePhone && (
+                <p className="text-xs font-bold text-[#286B50]">
+                  সহায়তা ও তথ্যের জন্য কমিটির সাথে যোগাযোগ করুন: {helplinePhone}
                 </p>
-                <p className="mt-1">
-                  {result.payment_status === "PENDING_VERIFICATION"
-                    ? "আপনার পেমেন্টের তথ্য জমা হয়েছে। কোষাধ্যক্ষের যাচাই সম্পন্ন হলে পেমেন্ট ও QR টিকিট নিশ্চিত হবে।"
-                    : "বুকিং নিশ্চিত রাখতে নির্ধারিত ৪৮ ঘণ্টার মধ্যে নিচে বিকাশ/নগদ TrxID জমা দিন অথবা কমিটির বুথে নগদ পরিশোধ করুন।"}
-                </p>
-              </div>
+              )}
+              <Link
+                href="/register"
+                className="inline-flex min-h-[42px] items-center gap-2 rounded-xl bg-[#286B50] px-4 text-xs font-bold text-white"
+              >
+                <span>নতুন নিবন্ধন করুন</span>
+              </Link>
+            </div>
+          )}
 
-              {(result.payment_status === "UNPAID" ||
-                result.payment_status === "REJECTED" ||
-                result.payment_status === "PARTIAL") &&
-                activeMfsMethods.length > 0 && (
+          {/* Ticket Actions Toolbar (only for SOLD / CHECKED_IN) */}
+          {(result.display_state === "ASSIGNED" ||
+            result.display_state === "CHECKED_IN") && (
+            <div className="flex flex-wrap gap-2 print:hidden">
+              {result.qr_token && (
+                <>
+                  <Link
+                    href={buildTicketPublicPath(result.qr_token)}
+                    className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[#286B50] px-4 text-xs font-bold text-white hover:bg-[#1E533E]"
+                  >
+                    <ExternalLink className="h-4 w-4 text-[#F5C65D]" />
+                    <span>View Ticket</span>
+                  </Link>
+                  <button
+                    type="button"
+                    disabled={downloadingPdf}
+                    onClick={() => handleDownloadPdf(result)}
+                    className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[#1E3A8A] px-4 text-xs font-bold text-white hover:bg-[#172554] disabled:opacity-60"
+                  >
+                    <Download className="h-4 w-4 text-amber-300" />
+                    <span>
+                      {downloadingPdf
+                        ? "PDF তৈরি হচ্ছে..."
+                        : "Download Ticket PDF"}
+                    </span>
+                  </button>
+                </>
+              )}
+              <button
+                type="button"
+                onClick={() => window.print()}
+                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-4 text-xs font-bold text-slate-800 hover:bg-slate-50"
+              >
+                <Printer className="h-4 w-4" />
+                <span>Print Ticket</span>
+              </button>
+            </div>
+          )}
+
+          {/* Detailed Digital Ticket Card (shown only for SOLD / CHECKED_IN) */}
+          {(result.display_state === "ASSIGNED" ||
+            result.display_state === "CHECKED_IN") && (
+            <DigitalTicketCard
+              logoSrc={logoSrc}
+              eventTitle={eventTitle}
+              organizerName={organizerName}
+              eventDate={eventDate}
+              venue={venue}
+              helplinePhone={helplinePhone}
+              trackingCode={result.ticket_id}
+              registrationStatus={result.registration_status}
+              paymentStatus={result.payment_status}
+              dueAmount={result.due_amount}
+              participant={{
+                id: result.ticket_id,
+                name: result.participant_name,
+                age_category_label_bn: result.age_category_label_bn,
+                fee_snapshot: result.fee_snapshot,
+                food_preference: result.food_preference,
+                tshirt_size: result.tshirt_size,
+                ticket_serial: result.ticket_serial,
+                ticket_code: result.ticket_id,
+                ticket_inventory_status: result.ticket_inventory_status,
+                qr_token: result.qr_token,
+                ticket_status: result.ticket_status,
+                photo_url: result.photo_url,
+                photo_status: result.photo_status,
+              }}
+            />
+          )}
+
+          {(result.display_state === "ASSIGNMENT_PENDING" ||
+            result.display_state === "PAYMENT_PENDING") && (
+            <div className="space-y-4 rounded-2xl border-2 border-amber-300 bg-amber-50 p-4 text-xs text-amber-950 print:hidden">
+              {result.requires_owner_verification ? (
+                <div className="space-y-3">
+                  <p className="text-sm font-extrabold">
+                    আপনার টিকিট বুক করা হয়েছে। অনুগ্রহ করে পেমেন্ট সম্পন্ন করুন।
+                  </p>
+                  {result.payment_deadline_at && (
+                    <p className="font-bold text-amber-900">
+                      পেমেন্টের শেষ সময়:{" "}
+                      {new Date(result.payment_deadline_at).toLocaleString("bn-BD", {
+                        timeZone: "Asia/Dhaka",
+                        day: "2-digit",
+                        month: "short",
+                        year: "numeric",
+                        hour: "2-digit",
+                        minute: "2-digit",
+                      })}
+                    </p>
+                  )}
+                  <p className="text-xs text-amber-900">
+                    অন্য কেউ যাতে আপনার পেমেন্ট লিংক দেখতে না পারে, সেজন্য নিবন্ধিত মোবাইল নম্বর দিয়ে যাচাই করে Pay Now বাটন খুলুন।
+                  </p>
+                  <form
+                    onSubmit={async (e) => {
+                      e.preventDefault();
+                      setOwnerVerifyBusy(true);
+                      setOwnerVerifyError(null);
+                      try {
+                        const res = await fetch("/api/v1/tickets/search", {
+                          method: "POST",
+                          headers: { "Content-Type": "application/json" },
+                          body: JSON.stringify({
+                            ticket_id: result.ticket_id,
+                            mobile: ownerVerifyMobile.trim(),
+                          }),
+                        });
+                        const data = await res.json();
+                        if (!res.ok || !data?.ticket) {
+                          setOwnerVerifyError(
+                            data?.message_bn ||
+                              "দুঃখিত! প্রদত্ত মোবাইল নম্বরটি এই টিকিটের সাথে মেলেনি।"
+                          );
+                          return;
+                        }
+                        setMobile(ownerVerifyMobile.trim());
+                        setPaySenderPhone(ownerVerifyMobile.trim());
+                        setResult(data.ticket as PublicTicketSearchResult);
+                      } catch {
+                        setOwnerVerifyError("যাচাই করতে সমস্যা হয়েছে।");
+                      } finally {
+                        setOwnerVerifyBusy(false);
+                      }
+                    }}
+                    className="flex flex-col gap-2 rounded-xl border border-amber-200 bg-white p-3 sm:flex-row"
+                  >
+                    <input
+                      type="tel"
+                      required
+                      value={ownerVerifyMobile}
+                      onChange={(e) => setOwnerVerifyMobile(e.target.value)}
+                      placeholder="নিবন্ধিত মোবাইল নম্বর (017...)"
+                      className="min-h-[42px] flex-1 rounded-lg border border-slate-300 px-3 text-xs text-slate-900"
+                    />
+                    <button
+                      type="submit"
+                      disabled={ownerVerifyBusy}
+                      className="min-h-[42px] rounded-lg bg-[#286B50] px-4 text-xs font-bold text-white"
+                    >
+                      {ownerVerifyBusy ? "যাচাই হচ্ছে..." : "পেমেন্ট করুন / Pay Now"}
+                    </button>
+                  </form>
+                  {ownerVerifyError && (
+                    <p className="font-bold text-red-700">{ownerVerifyError}</p>
+                  )}
+                </div>
+              ) : (
+                <>
+                  <div>
+                    <p className="font-bold">
+                      অপেক্ষমাণ তথ্য: {result.participant_name} • বকেয়া / ফি:{" "}
+                      {formatBdt(result.due_amount || result.fee_snapshot, true)}
+                    </p>
+                    {result.payment_deadline_at && (
+                      <p className="mt-1 font-bold text-amber-900">
+                        পেমেন্টের শেষ সময়:{" "}
+                        {new Date(result.payment_deadline_at).toLocaleString("bn-BD", {
+                          timeZone: "Asia/Dhaka",
+                          day: "2-digit",
+                          month: "short",
+                          year: "numeric",
+                          hour: "2-digit",
+                          minute: "2-digit",
+                        })}
+                      </p>
+                    )}
+                    <p className="mt-1">
+                      {result.payment_status === "PENDING_VERIFICATION"
+                        ? "আপনার পেমেন্টের তথ্য জমা হয়েছে। কোষাধ্যক্ষের যাচাই সম্পন্ন হলে পেমেন্ট ও QR টিকিট নিশ্চিত হবে।"
+                        : "বুকিং নিশ্চিত রাখতে নির্ধারিত সময়ের মধ্যে নিচে বিকাশ/নগদ TrxID জমা দিন অথবা কমিটির বুথে নগদ পরিশোধ করুন।"}
+                    </p>
+                  </div>
+
+                  {(result.payment_status === "UNPAID" ||
+                    result.payment_status === "REJECTED" ||
+                    result.payment_status === "PARTIAL") &&
+                    activeMfsMethods.length > 0 && (
                   <form
                     onSubmit={async (e) => {
                       e.preventDefault();
@@ -764,7 +978,7 @@ export function MyTicketLookup({
                     className="space-y-3 rounded-xl border border-[#286B50]/25 bg-white p-3.5 text-[#26352D]"
                   >
                     <p className="text-sm font-bold text-[#286B50]">
-                      বকেয়া পেমেন্ট (TrxID) জমা দিন
+                      বকেয়া পেমেন্ট (TrxID) জমা দিন (Pay Now)
                     </p>
                     <div className="flex flex-wrap gap-2">
                       {activeMfsMethods.map((pm) => (
@@ -839,7 +1053,9 @@ export function MyTicketLookup({
                       {payBusy ? "জমা হচ্ছে..." : "পেমেন্ট তথ্য জমা দিন"}
                     </button>
                   </form>
-                )}
+                  )}
+                </>
+              )}
             </div>
           )}
 

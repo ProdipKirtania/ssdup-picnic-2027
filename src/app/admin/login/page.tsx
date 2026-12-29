@@ -21,7 +21,14 @@ export default async function AdminLoginPage() {
     <div className="flex min-h-screen flex-col items-center justify-center bg-[#FFF8E9] px-4 py-8 text-[#26352D]">
       <div className="w-full max-w-md rounded-3xl border border-[#286B50]/20 bg-white p-6 shadow-md sm:p-7">
         <div className="flex flex-col items-center text-center">
-          <OrganizerLogo src={logoSrc} size={64} />
+          <Link
+            href="/"
+            title="মূল ল্যান্ডিং পেজে ফিরে যান"
+            aria-label="মূল ল্যান্ডিং পেজে ফিরে যান"
+            className="inline-flex rounded-full transition-transform hover:scale-105"
+          >
+            <OrganizerLogo src={logoSrc} size={64} />
+          </Link>
           <h1 className="mt-3 text-xl font-bold text-[#286B50]">
             ইউজার ও পরিচালনা লগইন
           </h1>

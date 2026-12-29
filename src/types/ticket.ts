@@ -69,9 +69,32 @@ export interface TicketReprintRecord {
   created_at: string;
 }
 
+export type CanonicalTicketQrState =
+  | "AVAILABLE"
+  | "BOOKED"
+  | "PAYMENT_PENDING"
+  | "SOLD"
+  | "CANCELLED"
+  | "EXPIRED"
+  | "INVALID";
+
 export interface QrVerificationResult {
   valid: boolean;
-  status: "ACTIVE" | "REVOKED" | "INVALID";
+  status:
+    | "ACTIVE"
+    | "AVAILABLE"
+    | "BOOKED"
+    | "PAYMENT_PENDING"
+    | "CANCELLED"
+    | "EXPIRED"
+    | "REVOKED"
+    | "INVALID";
+  canonical_state?: CanonicalTicketQrState;
+  ticket_code?: string;
+  ticket_serial?: number;
+  booking_status?: string | null;
+  payment_deadline_at?: string | null;
+  can_book?: boolean;
   message_bn: string;
   participant?: {
     participant_id: string;
@@ -90,7 +113,18 @@ export interface QrVerificationResult {
 }
 
 export interface PublicDigitalTicketData {
-  status: "ACTIVE" | "REVOKED" | "INVALID";
+  status:
+    | "ACTIVE"
+    | "AVAILABLE"
+    | "BOOKED"
+    | "PAYMENT_PENDING"
+    | "CANCELLED"
+    | "EXPIRED"
+    | "REVOKED"
+    | "INVALID";
+  canonical_state?: CanonicalTicketQrState;
+  can_book?: boolean;
+  requires_owner_verification?: boolean;
   message_bn?: string;
   participant_id?: string;
   public_ticket_id?: string;
@@ -123,16 +157,20 @@ export interface PublicDigitalTicketData {
 }
 
 export type PublicTicketDisplayState =
+  | "AVAILABLE"
+  | "BOOKED"
   | "ASSIGNED"
   | "CHECKED_IN"
   | "PAYMENT_PENDING"
   | "ASSIGNMENT_PENDING"
   | "CANCELLED"
+  | "EXPIRED"
   | "INVALID";
 
 export interface PublicTicketSearchResult {
   found: boolean;
   display_state: PublicTicketDisplayState;
+  canonical_state?: CanonicalTicketQrState;
   status_label_bn: string;
   message_bn: string;
   ticket_id: string;
@@ -143,6 +181,10 @@ export interface PublicTicketSearchResult {
   tshirt_size: TShirtSize;
   registration_status: RegistrationStatus;
   payment_status: PaymentStatus;
+  booking_status?: string | null;
+  payment_deadline_at?: string | null;
+  can_book?: boolean;
+  requires_owner_verification?: boolean;
   ticket_inventory_status?: "AVAILABLE" | "RESERVED" | "SOLD" | "CANCELLED";
   ticket_status: "ACTIVE" | "REVOKED";
   already_checked_in: boolean;
