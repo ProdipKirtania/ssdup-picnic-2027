@@ -1,10 +1,10 @@
 import { z } from "zod";
 import {
   isValidBdPhone,
-  isValidSsdupTicketId,
+  isValidTicketNumber,
   normalizeBdPhone,
   normalizeDigits,
-  normalizeTicketId,
+  normalizeTicketNumber,
 } from "@/lib/bengali";
 
 export const foodPreferenceSchema = z.enum(["আমিষ", "নিরামিষ"]);
@@ -153,7 +153,7 @@ export const registrationSubmitSchema = z.object({
 });
 
 export const payLaterSubmitSchema = z.object({
-  booking_ref: z.string().trim().min(4, "Booking ID অথবা Ticket ID দিন").max(40),
+  booking_ref: z.string().trim().min(3, "Booking ID অথবা ৩ ডিজিটের টিকিট নম্বর দিন").max(40),
   mobile: z
     .string()
     .trim()
@@ -200,10 +200,10 @@ export const ticketSearchSchema = z.object({
   ticket_id: z
     .string()
     .trim()
-    .min(1, "Ticket ID দিন (যেমন: SSDUP-0001)")
-    .transform((val) => normalizeTicketId(val))
-    .refine((val) => isValidSsdupTicketId(val), {
-      message: "সঠিক Ticket ID লিখুন (যেমন: SSDUP-0001)",
+    .min(1, "৩ ডিজিটের টিকিট নম্বর দিন (যেমন: 001)")
+    .transform((val) => normalizeTicketNumber(val))
+    .refine((val) => isValidTicketNumber(val), {
+      message: "সঠিক ৩ ডিজিটের টিকিট নম্বর লিখুন (001 থেকে 500, যেমন: 001)",
     }),
   mobile: z
     .string()

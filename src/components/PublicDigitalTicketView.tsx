@@ -98,7 +98,7 @@ export function PublicDigitalTicketView({
     ticket.ticket_code ||
     ticket.public_ticket_id ||
     (ticket.ticket_serial
-      ? `SSDUP-${String(ticket.ticket_serial).padStart(4, "0")}`
+      ? String(ticket.ticket_serial).padStart(3, "0")
       : "");
 
   useEffect(() => {
@@ -603,7 +603,7 @@ export function PublicDigitalTicketView({
   const paymentMeta = getPaymentBadgeMeta(paymentStatus);
   const qrUrl = ticket.qr_token ? buildTicketQrUrl(ticket.qr_token) : "";
   const effectiveTicketId =
-    canonicalTicketId || `SSDUP-${String(serial).padStart(4, "0")}`;
+    canonicalTicketId || String(serial).padStart(3, "0");
   const isPaid = paymentStatus === "PAID" || paymentStatus === "FREE";
   const greetingState = ticket.already_checked_in
     ? "CHECKED_IN"
@@ -707,7 +707,7 @@ export function PublicDigitalTicketView({
             <div className="shrink-0 rounded-2xl border-2 border-[#F5C65D] bg-[#FFF8E9] px-3 py-1.5 text-center text-[#1B4936]">
               <p className="text-[10px] font-bold uppercase">টিকিট আইডি</p>
               <p className="font-mono text-base font-extrabold leading-tight text-[#286B50] sm:text-lg">
-                {ticket.ticket_code || `SSDUP-${String(serial).padStart(4, "0")}`}
+                {ticket.ticket_code || String(serial).padStart(3, "0")}
               </p>
             </div>
           </div>

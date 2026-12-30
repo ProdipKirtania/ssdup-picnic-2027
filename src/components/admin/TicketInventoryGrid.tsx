@@ -343,7 +343,7 @@ export function TicketInventoryGrid({
             <span>{liveConnected ? "লাইভ সিঙ্ক সক্রিয়" : "পুনঃসংযোগ হচ্ছে"}</span>
           </span>
           <span className="text-xs text-slate-600">
-            মোট ক্যাপ: <strong>{toBengaliDigits(safeSummary.total)}</strong> টি একক টিকিট (SSDUP-0001–0500)
+            মোট ক্যাপ: <strong>{toBengaliDigits(safeSummary.total)}</strong> টি একক টিকিট (001–500)
           </span>
         </div>
 
@@ -421,7 +421,7 @@ export function TicketInventoryGrid({
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="টিকিট নম্বর (SSDUP-0042 / 42), ট্র্যাকিং কোড বা নাম খুঁজুন..."
+              placeholder="টিকিট নম্বর (001–500, যেমন: 042), ট্র্যাকিং কোড বা নাম খুঁজুন..."
               className="min-h-[44px] w-full rounded-xl border border-slate-300 pr-3 pl-9 text-sm"
             />
           </div>

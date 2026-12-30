@@ -439,7 +439,7 @@ export default async function AdminDashboardPage() {
             <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
               <h2 className="mb-3 flex items-center gap-2 text-base font-bold text-[#1E3A8A]">
                 <Ticket className="h-5 w-5 text-[#B91C1C]" />
-                <span>একীভূত টিকিট ইনভেন্টরি (SSDUP-0001 – SSDUP-0500)</span>
+                <span>একীভূত টিকিট ইনভেন্টরি (001 – 500)</span>
               </h2>
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                 <div className="rounded-xl border border-emerald-200 bg-emerald-50/60 p-3.5">

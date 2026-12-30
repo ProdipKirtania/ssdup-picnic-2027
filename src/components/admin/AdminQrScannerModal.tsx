@@ -221,7 +221,7 @@ export function AdminQrScannerModal({
               type="text"
               value={manualInput}
               onChange={(e) => setManualInput(e.target.value)}
-              placeholder="QR URL/Token অথবা Ticket ID (SSDUP-0015)"
+              placeholder="QR URL/Token অথবা ৩-ডিজিট টিকিট নম্বর (যেমন: 015)"
               className="min-h-[44px] flex-1 rounded-xl border border-slate-300 px-3 font-mono text-sm"
             />
             <button

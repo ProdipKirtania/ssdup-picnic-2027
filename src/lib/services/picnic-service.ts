@@ -1,4 +1,9 @@
 import {
+  isValidTicketNumber,
+  normalizeBdPhone,
+  normalizeTicketNumber,
+} from "@/lib/bengali";
+import {
   checkMockDuplicatePhone,
   getMockPublicEventSummary,
   listMockPaymentMethods,
@@ -326,13 +331,43 @@ export async function submitPayLaterPayment(
   await supabase.rpc("sweep_expired_ticket_reservations", { p_event_id: eventId });
 
   const cleanRef = input.booking_ref.trim().toUpperCase();
-  const { data: fam } = await supabase
+  const cleanMob = normalizeBdPhone(input.mobile);
+  let fam: { id: string; tracking_code: string; primary_phone: string } | null = null;
+
+  const { data: famByTrack } = await supabase
     .from("families")
     .select("id, tracking_code, primary_phone")
     .eq("event_id", eventId)
     .ilike("tracking_code", cleanRef)
-    .eq("primary_phone", input.mobile)
+    .eq("primary_phone", cleanMob)
     .maybeSingle();
+
+  fam = famByTrack;
+
+  if (!fam && isValidTicketNumber(cleanRef)) {
+    const cleanTicketNum = normalizeTicketNumber(cleanRef);
+    const { data: invPart } = await supabase
+      .from("participants")
+      .select("id, family_id, phone")
+      .eq("event_id", eventId)
+      .eq("ticket_code", cleanTicketNum)
+      .maybeSingle();
+
+    if (invPart?.family_id) {
+      const { data: famRow } = await supabase
+        .from("families")
+        .select("id, tracking_code, primary_phone")
+        .eq("id", invPart.family_id)
+        .maybeSingle();
+      if (
+        famRow &&
+        (normalizeBdPhone(invPart.phone || "") === cleanMob ||
+          normalizeBdPhone(famRow.primary_phone || "") === cleanMob)
+      ) {
+        fam = famRow;
+      }
+    }
+  }
 
   if (!fam) {
     throw new Error("BOOKING_NOT_FOUND");

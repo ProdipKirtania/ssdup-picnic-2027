@@ -64,7 +64,7 @@ export function PrintCenterManager({
   const [channel, setChannel] = useState("ALL");
   const [paymentStatus, setPaymentStatus] = useState("ALL");
 
-  // QR Sticker Sheet range (SSDUP-0001..0500)
+  // QR Sticker Sheet range (001..500)
   const [stickerFrom, setStickerFrom] = useState("1");
   const [stickerTo, setStickerTo] = useState("24");
   const [stickerStatus, setStickerStatus] = useState("ALL");
@@ -641,14 +641,14 @@ export function PrintCenterManager({
         </div>
       )}
 
-      {/* TAB: DEDICATED A4 QR STICKER SHEET (SSDUP-0001 .. SSDUP-0500) */}
+      {/* TAB: DEDICATED A4 QR STICKER SHEET (001 .. 500) */}
       {tab === "qr-stickers" && !reprintPreviewTicket && (
         <div className="space-y-4">
           <div className="space-y-3 rounded-2xl border border-[#286B50]/40 bg-white p-4 shadow-sm print:hidden">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h2 className="text-base font-bold text-[#286B50]">
-                  A4 QR স্টিকার শিট (একীভূত ৫০০ টিকিট: SSDUP-0001–0500)
+                  A4 QR স্টিকার শিট (একীভূত ৫০০ টিকিট: 001–500)
                 </h2>
                 <p className="text-xs text-slate-600">
                   ফিজিক্যাল কার্ডে বসানোর জন্য প্রতি A4 পেজে ২৪টি করে QR স্টিকার। পুনঃপ্রিন্ট করলেও প্রতিটি টিকিটের QR পরিচয় অপরিবর্তিত থাকে।
@@ -900,7 +900,7 @@ export function PrintCenterManager({
               সার্ভার QR টোকেন যাচাই (টিকিট ভ্যালিডেশন)
             </h2>
             <p className="text-xs text-slate-600">
-              ডিজিটাল টিকিটের QR স্ক্যান থেকে প্রাপ্ত URL (/ticket/...), টোকেন অথবা সরাসরি Ticket ID (যেমন: SSDUP-0001) দিয়ে লাইভ অবস্থা যাচাই করুন।
+              ডিজিটাল টিকিটের QR স্ক্যান থেকে প্রাপ্ত URL (/ticket/...), টোকেন অথবা সরাসরি ৩ ডিজিটের টিকিট নম্বর (যেমন: 001) দিয়ে লাইভ অবস্থা যাচাই করুন।
             </p>
             <div className="flex flex-col gap-2 sm:flex-row">
               <input
@@ -908,7 +908,7 @@ export function PrintCenterManager({
                 required
                 value={qrInput}
                 onChange={(e) => setQrInput(e.target.value)}
-                placeholder="https://.../ticket/SSDP27.xxx অথবা SSDUP-0001"
+                placeholder="https://.../ticket/SSDP27.xxx অথবা 001"
                 className="min-h-[46px] flex-1 rounded-xl border border-slate-300 px-3 font-mono text-base"
               />
               <button

@@ -63,7 +63,7 @@ export default async function AdminInventoryPage({
       <div className="space-y-4">
         <div>
           <h1 className="text-xl font-bold text-[#1E3A8A] sm:text-2xl">
-            ৫০০ টিকিট লাইভ ভিজ্যুয়াল ইনভেন্টরি (SSDUP-0001–0500)
+            ৫০০ টিকিট লাইভ ভিজ্যুয়াল ইনভেন্টরি (001–500)
           </h1>
           <p className="text-xs text-slate-600 sm:text-sm">
             অনলাইন, কমিটি বুথ ও পেপারবুক সকল চ্যানেলের একক কেন্দ্রীয় সোর্স-অব-ট্রুথ গ্রিড এবং দ্রুত QR Scan &amp; Sell

@@ -224,7 +224,7 @@ export function DigitalTicketCard({
                   টিকিট আইডি
                 </p>
                 <p className="font-mono text-sm font-extrabold leading-tight text-[#26352D]">
-                  {participant.ticket_code || `SSDUP-${String(participant.ticket_serial).padStart(4, "0")}`}
+                  {participant.ticket_code || String(participant.ticket_serial).padStart(3, "0")}
                 </p>
               </div>
             </div>

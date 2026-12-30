@@ -79,14 +79,16 @@ import {
   sanitizePermissionList,
 } from "@/lib/auth/permission-catalog";
 import {
+  formatCanonicalTicketNumber,
   getPaymentMethodLabelBn,
   getPaymentStatusLabelBn,
   getRegistrationStatusLabelBn,
   isValidBdPhone,
+  isValidTicketNumber,
   normalizeBdPhone,
   normalizeCanonicalChannel,
   normalizeDigits,
-  normalizeTicketId,
+  normalizeTicketNumber,
 } from "@/lib/bengali";
 import { hasFinancialAccess } from "@/lib/auth/rbac";
 import {
@@ -95,7 +97,11 @@ import {
   cryptographicShuffle,
 } from "@/lib/raffle-engine";
 import { emitAdminRealtimePulse } from "@/lib/realtime-bus";
-import { deriveUnifiedSlotQrToken, hashQrToken as sharedHashQrToken } from "@/lib/qr-identity";
+import {
+  deriveLegacyUnifiedSlotQrToken,
+  deriveUnifiedSlotQrToken,
+  hashQrToken as sharedHashQrToken,
+} from "@/lib/qr-identity";
 import { extractQrTokenFromInput } from "@/lib/ticket-url";
 import type {
   AdminNotificationEventType,
@@ -701,7 +707,30 @@ function ensureCommitteeHierarchyV2(
 }
 
 function formatCanonicalTicketCode(seq: number): string {
+  return formatCanonicalTicketNumber(seq);
+}
+
+function toLegacyTicketCode(seq: number): string {
   return `SSDUP-${String(seq).padStart(4, "0")}`;
+}
+
+function findMockSlotByQrTokenHash(
+  state: MockDbState,
+  tokenHash: string
+): TicketInventoryRecord | undefined {
+  const direct = state.ticketInventory.find(
+    (inv) => inv.qr_token_hash === tokenHash
+  );
+  if (direct) return direct;
+
+  // Backward compatibility: pre-migration v1 QR codes derived from SSDUP-0001..0500
+  return state.ticketInventory.find(
+    (inv) =>
+      (inv.qr_key_version ?? 1) === 1 &&
+      hashQrToken(
+        deriveLegacyUnifiedSlotQrToken(inv.event_id, inv.ticket_seq, 1)
+      ) === tokenHash
+  );
 }
 
 export function reconcileUnified500InventoryInState(
@@ -990,12 +1019,50 @@ function normalizeState(raw: Partial<MockDbState>): MockDbState {
   if (state.ticketInventory.length < 500) {
     reconcileUnified500InventoryInState(state);
   }
-  // Keep unassigned AVAILABLE slots synchronized to deterministic v1 QR identity
+
+  // Migrate any legacy SSDUP-0xxx codes -> canonical 3-digit string ('001'..'500') safely
+  const migrateLegacyCode = (raw: string | null | undefined): string | null => {
+    if (!raw) return null;
+    const m = /^SSDUP-0*(\d{1,3})$/i.exec(raw.trim());
+    if (m) {
+      const seq = Number.parseInt(m[1], 10);
+      if (seq >= 1 && seq <= 500) return formatCanonicalTicketCode(seq);
+    }
+    return raw;
+  };
+
   for (const inv of state.ticketInventory) {
+    const canonical = formatCanonicalTicketCode(inv.ticket_seq);
+    if (inv.ticket_code !== canonical) {
+      inv.legacy_ticket_code =
+        inv.legacy_ticket_code ??
+        (inv.ticket_code?.startsWith("SSDUP-")
+          ? inv.ticket_code
+          : toLegacyTicketCode(inv.ticket_seq));
+      inv.ticket_code = canonical;
+    }
+    inv.ticket_number = canonical;
+    // Keep unassigned AVAILABLE slots synchronized to canonical 3-digit QR identity
+    // (old SSDUP-0xxx v1 QRs continue resolving via findMockSlotByQrTokenHash)
     if (inv.inventory_status === "AVAILABLE" && !inv.participant_id) {
       inv.qr_token_hash = hashQrToken(
-        deriveUnifiedSlotQrToken(DEFAULT_EVENT.id, inv.ticket_code, inv.qr_key_version ?? 1)
+        deriveUnifiedSlotQrToken(DEFAULT_EVENT.id, canonical, inv.qr_key_version ?? 1)
       );
+    }
+  }
+  for (const p of state.participants) {
+    if (p.ticket_code && p.ticket_code.startsWith("SSDUP-")) {
+      p.ticket_code = migrateLegacyCode(p.ticket_code);
+    }
+  }
+  for (const l of state.ticketLifecycleLogs) {
+    if (l.ticket_code && l.ticket_code.startsWith("SSDUP-")) {
+      l.ticket_code = migrateLegacyCode(l.ticket_code) ?? l.ticket_code;
+    }
+  }
+  for (const w of state.raffleWinners || []) {
+    if (w.ticket_code && w.ticket_code.startsWith("SSDUP-")) {
+      w.ticket_code = migrateLegacyCode(w.ticket_code) ?? w.ticket_code;
     }
   }
   return state;
@@ -5676,20 +5743,20 @@ export function verifyMockQrToken(rawToken: string): QrVerificationResult {
     };
   }
 
-  // Support manual Ticket ID lookup (e.g., SSDUP-0001) on admin verification
-  const isManualCode = /^ssdup-?\d{1,4}$/i.test(trimmedRaw);
+  // Support strict 3-digit manual Ticket Number lookup ('001'..'500') on admin verification
+  const isManualCode = isValidTicketNumber(trimmedRaw);
   let invSlot: MockDbState["ticketInventory"][number] | undefined;
   const resolvedToken = extractQrTokenFromInput(trimmedRaw);
 
   if (isManualCode) {
-    const cleanCode = normalizeTicketId(trimmedRaw);
+    const cleanCode = normalizeTicketNumber(trimmedRaw);
     invSlot = state.ticketInventory.find((inv) => inv.ticket_code === cleanCode);
     if (!invSlot) {
       return {
         valid: false,
         status: "INVALID",
         canonical_state: "INVALID",
-        message_bn: `অবৈধ Ticket ID (${cleanCode})! এটি অনুমোদিত ৫০০ টিকিটের তালিকায় নেই।`,
+        message_bn: `অবৈধ টিকিট নম্বর (${cleanCode})! এটি অনুমোদিত ৫০০ টিকিটের তালিকায় নেই।`,
       };
     }
   } else {
@@ -5698,11 +5765,11 @@ export function verifyMockQrToken(rawToken: string): QrVerificationResult {
         valid: false,
         status: "INVALID",
         canonical_state: "INVALID",
-        message_bn: "অবৈধ বা ভুয়া QR কোড! সিস্টেমে এই টোকেনটি নেই।",
+        message_bn: "অবৈধ বা ভুয়া QR কোড অথবা ভুল ৩-ডিজিট টিকিট নম্বর (001–500)।",
       };
     }
     const tokenHash = hashQrToken(resolvedToken);
-    invSlot = state.ticketInventory.find((inv) => inv.qr_token_hash === tokenHash);
+    invSlot = findMockSlotByQrTokenHash(state, tokenHash);
     if (!invSlot) {
       const qr = state.qrTokens.find((q) => q.token_hash === tokenHash);
       if (!qr) {
@@ -5907,9 +5974,7 @@ export function getMockPublicDigitalTicketByToken(
   if (mutated) saveState(state);
 
   const tokenHash = hashQrToken(trimmed);
-  const invByHash = state.ticketInventory.find(
-    (inv) => inv.qr_token_hash === tokenHash
-  );
+  const invByHash = findMockSlotByQrTokenHash(state, tokenHash);
   if (invByHash) {
     return buildMockPublicTicketDataForSlot(state, invByHash, {
       ownerVerified: false,
@@ -5944,7 +6009,17 @@ export function getMockPublicDigitalTicketByToken(
   );
 
   // Old QR replaced by regeneration -> strictly INVALID
-  if (invSlot && invSlot.qr_token_hash && invSlot.qr_token_hash !== tokenHash) {
+  if (
+    invSlot &&
+    invSlot.qr_token_hash &&
+    invSlot.qr_token_hash !== tokenHash &&
+    !(
+      (invSlot.qr_key_version ?? 1) === 1 &&
+      hashQrToken(
+        deriveLegacyUnifiedSlotQrToken(invSlot.event_id, invSlot.ticket_seq, 1)
+      ) === tokenHash
+    )
+  ) {
     return {
       status: "INVALID",
       canonical_state: "INVALID",
@@ -6067,7 +6142,10 @@ export function findMockTicketByCodeAndPhone(
   const sweepRes = sweepExpiredMockReservations(state);
   if (sweepRes.releasedCount > 0) saveState(state);
 
-  const cleanCode = normalizeTicketId(ticketCode);
+  const cleanCode = normalizeTicketNumber(ticketCode);
+  if (!isValidTicketNumber(cleanCode)) {
+    return null;
+  }
   const cleanPhone = normalizeBdPhone(normalizedMobile);
 
   // Match participant assigned to this Ticket ID via ticketInventory or participants.ticket_code
@@ -9275,7 +9353,7 @@ export function scanMockTicketInventory(
   const extractedToken = extractQrTokenFromInput(trimmed);
   if (extractedToken.startsWith("SSDP27.") || trimmed.includes("/ticket/")) {
     const tokenHash = sharedHashQrToken(extractedToken);
-    slot = state.ticketInventory.find((t) => t.qr_token_hash === tokenHash);
+    slot = findMockSlotByQrTokenHash(state, tokenHash);
     if (!slot) {
       const qr = state.qrTokens.find((q) => q.token_hash === tokenHash);
       if (qr) {
@@ -9301,14 +9379,9 @@ export function scanMockTicketInventory(
         );
       }
     }
-  } else {
-    const cleanCode = normalizeTicketId(trimmed);
-    const numOnly = Number.parseInt(normalizeDigits(trimmed), 10);
-    slot =
-      state.ticketInventory.find((t) => t.ticket_code === cleanCode) ||
-      (!Number.isNaN(numOnly)
-        ? state.ticketInventory.find((t) => t.ticket_seq === numOnly)
-        : undefined);
+  } else if (isValidTicketNumber(trimmed)) {
+    const cleanCode = normalizeTicketNumber(trimmed);
+    slot = state.ticketInventory.find((t) => t.ticket_code === cleanCode);
   }
 
   if (!slot) {
@@ -9316,7 +9389,7 @@ export function scanMockTicketInventory(
       found: false,
       scan_state: "INVALID",
       can_sell: false,
-      message_bn: "অবৈধ QR বা Ticket ID! কেন্দ্রীয় ৫০০ ইনভেন্টরিতে পাওয়া যায়নি।",
+      message_bn: "অবৈধ QR অথবা ভুল টিকিট নম্বর! শুধুমাত্র ৩ ডিজিটের বৈধ নম্বর (001–500) বা অফিসিয়াল QR স্ক্যান করুন।",
     };
   }
 
@@ -9392,13 +9465,9 @@ export function getMockTicketSlotDetail(
   includeFinance: boolean
 ): TicketSlotDetail | null {
   const state = loadState();
-  const cleanCode = normalizeTicketId(rawTicketCode);
-  const seq = Number.parseInt(normalizeDigits(rawTicketCode), 10);
-  const slot =
-    state.ticketInventory.find((t) => t.ticket_code === cleanCode) ||
-    (!Number.isNaN(seq)
-      ? state.ticketInventory.find((t) => t.ticket_seq === seq)
-      : undefined);
+  const cleanCode = normalizeTicketNumber(rawTicketCode);
+  if (!isValidTicketNumber(cleanCode)) return null;
+  const slot = state.ticketInventory.find((t) => t.ticket_code === cleanCode);
   if (!slot) return null;
 
   const p = slot.participant_id
@@ -9477,13 +9546,10 @@ export function releaseMockTicketSlot(
   }
 
   const state = loadState();
-  const cleanCode = normalizeTicketId(rawTicketCode);
-  const seq = Number.parseInt(normalizeDigits(rawTicketCode), 10);
-  const slot =
-    state.ticketInventory.find((t) => t.ticket_code === cleanCode) ||
-    (!Number.isNaN(seq)
-      ? state.ticketInventory.find((t) => t.ticket_seq === seq)
-      : undefined);
+  const cleanCode = normalizeTicketNumber(rawTicketCode);
+  const slot = isValidTicketNumber(cleanCode)
+    ? state.ticketInventory.find((t) => t.ticket_code === cleanCode)
+    : undefined;
 
   if (!slot) {
     throw new MockStoreError("NOT_FOUND", "টিকিটটি খুঁজে পাওয়া যায়নি।", 404);

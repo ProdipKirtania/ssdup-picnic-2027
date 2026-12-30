@@ -842,8 +842,7 @@ export function RegistrationForm({
       );
     const assignedTicketIds = isConfirmedAssigned
       ? confirmation.participants.map(
-          (p) =>
-            p.ticket_code || `SSDUP-${String(p.ticket_serial).padStart(4, "0")}`
+          (p) => p.ticket_code || String(p.ticket_serial).padStart(3, "0")
         )
       : [];
 
@@ -1007,8 +1006,7 @@ export function RegistrationForm({
                 <tbody className="divide-y divide-slate-100 bg-white">
                   {confirmation.participants.map((p) => {
                     const tid =
-                      p.ticket_code ||
-                      `SSDUP-${String(p.ticket_serial).padStart(4, "0")}`;
+                      p.ticket_code || String(p.ticket_serial).padStart(3, "0");
                     const itemConfirmed =
                       isPaidOrFree && p.ticket_inventory_status !== "RESERVED";
                     return (

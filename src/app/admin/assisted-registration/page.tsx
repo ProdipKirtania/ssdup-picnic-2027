@@ -52,7 +52,7 @@ export default async function AssistedRegistrationPage({
             কমিটি বুথ ও পেপারবুক নিবন্ধন
           </h1>
           <p className="text-xs text-slate-600 sm:text-sm">
-            সেন্ট্রাল ৫০০-টিকিট ইনভেন্টরি (SSDUP-0001–0500) থেকে বুথ অথবা QR স্টিকার-যুক্ত পেপারবুক নিবন্ধন
+            সেন্ট্রাল ৫০০-টিকিট ইনভেন্টরি (001–500) থেকে বুথ অথবা QR স্টিকার-যুক্ত পেপারবুক নিবন্ধন
           </p>
         </div>
 

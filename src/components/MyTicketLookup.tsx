@@ -24,9 +24,9 @@ import { PersonalizedGreetingCard } from "@/components/PersonalizedGreetingCard"
 import {
   formatBdt,
   isValidBdPhone,
-  isValidSsdupTicketId,
+  isValidTicketNumber,
   normalizeBdPhone,
-  normalizeTicketId,
+  normalizeTicketNumber,
 } from "@/lib/bengali";
 import { downloadDigitalTicketPdf } from "@/lib/ticket-pdf";
 import { buildTicketPublicPath, getPaymentBadgeMeta } from "@/lib/ticket-url";
@@ -174,15 +174,15 @@ export function MyTicketLookup({
     setErrorKind(null);
     setResult(null);
 
-    const normId = normalizeTicketId(ticketId);
+    const normId = normalizeTicketNumber(ticketId);
     const normPhone = normalizeBdPhone(mobile);
 
     if (!ticketId.trim() || !mobile.trim()) {
-      setError("Ticket ID এবং নিবন্ধিত মোবাইল নম্বর — উভয় ঘর পূরণ করা বাধ্যতামূলক।");
+      setError("Ticket Number এবং নিবন্ধিত মোবাইল নম্বর — উভয় ঘর পূরণ করা বাধ্যতামূলক।");
       return;
     }
-    if (!isValidSsdupTicketId(normId)) {
-      setError("সঠিক Ticket ID লিখুন (উদাহরণ: SSDUP-0001)।");
+    if (!isValidTicketNumber(normId)) {
+      setError("সঠিক ৩ ডিজিটের টিকিট নম্বর লিখুন (001 থেকে 500, যেমন: 001)।");
       return;
     }
     if (!isValidBdPhone(normPhone)) {
@@ -424,7 +424,7 @@ export function MyTicketLookup({
               required
               value={ticketId}
               onChange={(e) => setTicketId(e.target.value)}
-              placeholder="Enter Ticket ID (e.g. SSDUP-0001)"
+              placeholder="Enter 3-digit Ticket Number (e.g. 001)"
               className="min-h-[46px] w-full rounded-xl border border-slate-300 bg-white px-3.5 font-mono text-base uppercase text-slate-900 focus:border-[#286B50] focus:outline-none focus:ring-2 focus:ring-[#286B50]/20"
             />
           </div>

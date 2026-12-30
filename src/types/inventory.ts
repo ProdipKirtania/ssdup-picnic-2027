@@ -20,7 +20,9 @@ export interface TicketInventoryRecord {
   id: string;
   event_id: string;
   ticket_seq: number; // 1..500
-  ticket_code: string; // SSDUP-0001 .. SSDUP-0500
+  ticket_code: string; // Canonical 3-digit string: 001 .. 500
+  ticket_number?: string; // 001 .. 500
+  legacy_ticket_code?: string | null; // Preserved SSDUP-0001 .. SSDUP-0500 mapping
   inventory_status: TicketInventoryStatus;
   sales_channel: TicketSalesChannel | null;
   registration_id: string | null;

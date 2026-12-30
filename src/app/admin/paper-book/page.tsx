@@ -29,7 +29,7 @@ export default async function PaperBookPage() {
       <div className="space-y-4">
         <div>
           <h1 className="text-xl font-bold text-[#286B50] sm:text-2xl">
-            পেপার বুক ও প্রি-প্রিন্টেড টিকিট (SSDUP-0001–0500)
+            পেপার বুক ও প্রি-প্রিন্টেড টিকিট (001–500)
           </h1>
           <p className="text-xs text-slate-600 sm:text-sm">
             ইউনিফাইড ৫০০-টিকিট ইনভেন্টরি (QR স্টিকারসহ) ব্যবস্থাপনা, বিক্রিত টিকিট অনলাইন এন্ট্রি এবং অডিট

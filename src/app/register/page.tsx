@@ -59,7 +59,7 @@ export default async function RegisterPage() {
             <Ticket className="h-3.5 w-3.5" />
             <span>
               অবশিষ্ট টিকিট: {toBengaliDigits(stats.remaining_online_serials)} / ৫০০ টি
-              (SSDUP-0001 – SSDUP-0500)
+              (001–500)
             </span>
           </div>
         </div>

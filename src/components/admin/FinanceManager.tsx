@@ -478,7 +478,7 @@ export function FinanceManager({
             (t) =>
               t.participant_name.toLowerCase().includes(q) ||
               (t.ticket_code || "").toLowerCase().includes(q) ||
-              String(t.ticket_serial).padStart(4, "0").includes(q)
+              String(t.ticket_serial).padStart(3, "0").includes(q)
           );
         if (!hit) return false;
       }
@@ -781,7 +781,7 @@ export function FinanceManager({
                   type="text"
                   value={payQuery}
                   onChange={(e) => setPayQuery(e.target.value)}
-                  placeholder="Order ID, SSDUP-XXXX, TrxID, রিসিট, নাম বা ফোন"
+                  placeholder="Order ID, টিকিট নম্বর (001–500), TrxID, রিসিট, নাম বা ফোন"
                   className="min-h-[44px] w-full rounded-xl border border-slate-300 bg-white pl-9 pr-3 text-sm"
                 />
               </div>
@@ -839,7 +839,7 @@ export function FinanceManager({
                   type="text"
                   value={orderSearchQ}
                   onChange={(e) => setOrderSearchQ(e.target.value)}
-                  placeholder="ট্র্যাকিং কোড (ANV27-...), মোবাইল, নাম বা টিকিট কোড (SSDUP-...)"
+                  placeholder="ট্র্যাকিং কোড (ANV27-...), মোবাইল, নাম বা টিকিট নম্বর (001–500)"
                   className="min-h-[44px] flex-1 rounded-xl border border-slate-300 bg-white px-3 text-sm"
                 />
                 <button
@@ -871,7 +871,7 @@ export function FinanceManager({
                         <p className="mt-0.5 text-slate-600">
                           টিকিট ({toBengaliDigits(ord.participants.length)}টি):{" "}
                           {ord.participants
-                            .map((pt) => pt.ticket_code || `SSDUP-${String(pt.ticket_serial).padStart(4, "0")}`)
+                            .map((pt) => pt.ticket_code || String(pt.ticket_serial).padStart(3, "0"))
                             .join(", ")}
                         </p>
                       </div>

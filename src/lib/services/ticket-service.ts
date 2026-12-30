@@ -1,7 +1,9 @@
 import crypto from "crypto";
 import {
+  formatCanonicalTicketNumber,
+  isValidTicketNumber,
   normalizeBdPhone,
-  normalizeTicketId,
+  normalizeTicketNumber,
 } from "@/lib/bengali";
 import {
   findMockTicketByCodeAndPhone,
@@ -176,9 +178,10 @@ export async function getPublicDigitalTicketByToken(
     message_bn: "এই টিকিটটি ইতোমধ্যে বিক্রি হয়েছে।",
     participant_id: data.participant_id || undefined,
     public_ticket_id:
+      data.ticket_number ||
       data.ticket_code ||
       data.public_ticket_id ||
-      `SSDUP-${String(Number(data.ticket_serial)).padStart(4, "0")}`,
+      formatCanonicalTicketNumber(Number(data.ticket_serial)),
     ticket_serial: Number(data.ticket_serial),
     ticket_code: data.ticket_code || undefined,
     ticket_inventory_status: data.ticket_inventory_status || "SOLD",
@@ -211,14 +214,14 @@ export async function verifyTicketQrToken(
 ): Promise<QrVerificationResult> {
   const trimmedRaw = rawInput.trim();
   const cleanToken = extractQrTokenFromInput(trimmedRaw);
-  const isManualCode = /^ssdup-?\d{1,4}$/i.test(trimmedRaw);
+  const isManualCode = isValidTicketNumber(trimmedRaw);
 
   if (!trimmedRaw || (!isManualCode && !cleanToken)) {
     return {
       valid: false,
       status: "INVALID",
       canonical_state: "INVALID",
-      message_bn: "QR টোকেন বা Ticket ID খালি রাখা যাবে না।",
+      message_bn: "QR টোকেন অথবা ৩ ডিজিটের টিকিট নম্বর (001–500) লিখুন।",
     };
   }
 
@@ -228,7 +231,7 @@ export async function verifyTicketQrToken(
   }
 
   if (isManualCode) {
-    const cleanCode = normalizeTicketId(trimmedRaw);
+    const cleanCode = normalizeTicketNumber(trimmedRaw);
     const eventId = await getActiveEventIdFromSupabase(supabase);
     try {
       await supabase.rpc("sweep_expired_ticket_reservations", {
@@ -648,7 +651,15 @@ export async function scanAdminTicketQrOrCode(
   const extractedToken = extractQrTokenFromInput(trimmed);
   const isToken = extractedToken.startsWith("SSDP27.") || trimmed.includes("/ticket/");
   const tokenHash = isToken ? hashToken(extractedToken) : null;
-  const ticketCode = !isToken ? normalizeTicketId(trimmed) : null;
+  if (!isToken && !isValidTicketNumber(trimmed)) {
+    return {
+      found: false,
+      scan_state: "INVALID",
+      can_sell: false,
+      message_bn: "অবৈধ টিকিট নম্বর! শুধুমাত্র ৩ ডিজিটের বৈধ নম্বর (001–500) অথবা QR স্ক্যান ব্যবহার করুন।",
+    };
+  }
+  const ticketCode = !isToken ? normalizeTicketNumber(trimmed) : null;
 
   const { data, error } = await supabase.rpc("admin_scan_ticket_inventory", {
     p_event_id: eventId,
@@ -728,7 +739,8 @@ export async function getTicketSlotDetail(
     return getMockTicketSlotDetail(rawTicketCode, includeFinance);
   }
 
-  const cleanCode = normalizeTicketId(rawTicketCode);
+  const cleanCode = normalizeTicketNumber(rawTicketCode);
+  if (!isValidTicketNumber(cleanCode)) return null;
   const eventId = await getActiveEventIdFromSupabase(supabase);
   const { data: slot } = await supabase
     .from("ticket_inventory")
@@ -797,10 +809,18 @@ export async function releaseTicketSlot(
     return releaseMockTicketSlot(actor, rawTicketCode, reason);
   }
 
+  const cleanCode = normalizeTicketNumber(rawTicketCode);
+  if (!isValidTicketNumber(cleanCode)) {
+    throw new MockStoreError(
+      "VALIDATION_ERROR",
+      "সঠিক ৩ ডিজিটের টিকিট নম্বর (001–500) দিন।",
+      400
+    );
+  }
   const eventId = await getActiveEventIdFromSupabase(supabase);
   const { data, error } = await supabase.rpc("admin_release_ticket_slot", {
     p_event_id: eventId,
-    p_ticket_code: normalizeTicketId(rawTicketCode),
+    p_ticket_code: cleanCode,
     p_reason: reason.trim(),
     p_actor_id: actor.id,
     p_actor_name: actor.name_bn,
@@ -1465,7 +1485,7 @@ export function toPublicTicketSearchResult(
   const ticketId =
     ticket.ticket_code ||
     ticket.public_ticket_id ||
-    `SSDUP-${String(serial).padStart(4, "0")}`;
+    formatCanonicalTicketNumber(serial);
 
   // Protect PII strictly for unverified QR scans on AVAILABLE / BOOKED / PAYMENT_PENDING / CANCELLED / EXPIRED
   const isProtectedNonSold =
@@ -1518,7 +1538,10 @@ export async function searchPublicTicketByIdAndPhone(
   rawTicketId: string,
   rawMobile: string
 ): Promise<PublicTicketSearchResult | null> {
-  const cleanCode = normalizeTicketId(rawTicketId);
+  const cleanCode = normalizeTicketNumber(rawTicketId);
+  if (!isValidTicketNumber(cleanCode)) {
+    return null;
+  }
   const cleanMobile = normalizeBdPhone(rawMobile);
   const supabase = getSupabaseServerClient();
 

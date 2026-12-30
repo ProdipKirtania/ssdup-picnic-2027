@@ -54,7 +54,7 @@ export default async function AdminPrintPage({
             টিকিট, QR স্টিকার ও A4 প্রিন্ট ইঞ্জিন
           </h1>
           <p className="text-xs text-slate-600 sm:text-sm">
-            আলাদা A4 QR স্টিকার শিট (SSDUP-0001–0500), প্রতি A4 পেজে ৩টি পূর্ণাঙ্গ টিকিট ও রিপ্রিন্ট ইতিহাস
+            আলাদা A4 QR স্টিকার শিট (001–500), প্রতি A4 পেজে ৩টি পূর্ণাঙ্গ টিকিট ও রিপ্রিন্ট ইতিহাস
           </p>
         </div>
 

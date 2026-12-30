@@ -278,7 +278,7 @@ export async function listPayments(filters?: {
           (t) =>
             t.participant_name.toLowerCase().includes(q) ||
             (t.ticket_code || "").toLowerCase().includes(q) ||
-            String(t.ticket_serial).padStart(4, "0").includes(q)
+            String(t.ticket_serial).padStart(3, "0").includes(q)
         );
       if (!matchCode && !matchReceipt && !matchTrx && !matchPhone && !matchName) {
         return false;

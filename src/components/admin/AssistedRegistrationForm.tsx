@@ -181,10 +181,7 @@ export function AssistedRegistrationForm({
         channel === "PAPERBOOK"
           ? members
               .map((m) => {
-                const cleaned = normalizeDigits(m.paper_serial)
-                  .trim()
-                  .toUpperCase()
-                  .replace(/^SSDUP-?/i, "");
+                const cleaned = normalizeDigits(m.paper_serial).trim();
                 return Number.parseInt(cleaned.replace(/[^0-9]/g, "") || "0", 10);
               })
               .filter((n) => n > 0)
@@ -325,7 +322,7 @@ export function AssistedRegistrationForm({
       {/* Channel Selector (Unified Options: A = Committee Booth E-Ticket, B = Paperbook / QR Sticker) */}
       <div className="rounded-2xl border border-[#286B50]/20 bg-white p-4 shadow-sm">
         <p className="mb-2 text-sm font-bold text-[#286B50]">
-          নিবন্ধন ও টিকিট চ্যানেল (সেন্ট্রাল ৫০০ টিকিট পুল: SSDUP-0001–0500)
+          নিবন্ধন ও টিকিট চ্যানেল (সেন্ট্রাল ৫০০ টিকিট পুল: 001–500)
         </p>
         <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
           <button
@@ -354,7 +351,7 @@ export function AssistedRegistrationForm({
             >
               <span>অপশন খ: পেপার বুক / QR স্টিকার টিকিট</span>
               <span className={`text-[11px] font-normal ${channel === "PAPERBOOK" ? "text-[#DFF0E3]" : "text-slate-600"}`}>
-                ফিজিক্যাল QR স্টিকার / Ticket ID (SSDUP-0001..0500) যুক্ত করুন
+                ফিজিক্যাল QR স্টিকার / ৩-ডিজিট টিকিট নম্বর (001–500) যুক্ত করুন
               </span>
             </button>
           )}
@@ -388,7 +385,7 @@ export function AssistedRegistrationForm({
           {channel === "PAPERBOOK" && (
             <div>
               <label className="mb-1 block text-xs font-bold text-[#286B50]">
-                প্রি-প্রিন্টেড Ticket ID / QR স্টিকার নম্বর (১–৫০০, যেমন: SSDUP-0015 বা 15) *
+                প্রি-প্রিন্টেড টিকিট নম্বর / QR স্টিকার (৩ ডিজিট: 001–500, যেমন: 015) *
               </label>
               <div className="flex flex-col gap-2 sm:flex-row">
                 <input
@@ -398,7 +395,7 @@ export function AssistedRegistrationForm({
                   onChange={(e) =>
                     updateMember(idx, { paper_serial: e.target.value })
                   }
-                  placeholder="SSDUP-0015 অথবা 15"
+                  placeholder="যেমন: 015 বা 125"
                   className="min-h-[44px] flex-1 rounded-xl border border-amber-400 bg-amber-50/40 px-3 font-mono text-base font-bold uppercase"
                 />
                 <button

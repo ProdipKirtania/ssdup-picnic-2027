@@ -80,23 +80,30 @@ export function formatSerialEn(serial: number): string {
   return String(serial).padStart(3, "0");
 }
 
-/** Normalizes Ticket ID (e.g. "ssdup-০০০১", "SSDUP-1", "SSDUP-0001") -> "SSDUP-0001". */
-export function normalizeTicketId(raw: string): string {
-  const cleaned = normalizeDigits(raw).trim().toUpperCase().replace(/\s+/g, "");
-  const match = /^SSDUP-(\d{1,4})$/.exec(cleaned);
-  if (!match) return cleaned;
-  const num = Number.parseInt(match[1], 10);
-  if (Number.isNaN(num) || num < 1 || num > 500) return cleaned;
-  return `SSDUP-${String(num).padStart(4, "0")}`;
+/** Formats ticket number as 3-digit zero-padded string (001..500), preserving leading zeros. */
+export function normalizeTicketNumber(raw: string): string {
+  return normalizeDigits(raw).trim().replace(/\s+/g, "");
 }
 
-/** Validates canonical SSDUP-0001..SSDUP-0500 Ticket ID format. */
+/** Strict validation: accepts ONLY exact 3-digit strings '001' through '500' (rejects '000', '501', '1', '01', 'SSDUP-0001', alpha). */
+export function isValidTicketNumber(raw: string): boolean {
+  const cleaned = normalizeTicketNumber(raw);
+  return /^(00[1-9]|0[1-9][0-9]|[1-4][0-9]{2}|500)$/.test(cleaned);
+}
+
+/** Formats canonical 3-digit ticket number from integer 1..500 ('001'..'500'). */
+export function formatCanonicalTicketNumber(seq: number): string {
+  return String(seq).padStart(3, "0");
+}
+
+/** @deprecated Use normalizeTicketNumber for strict 3-digit ('001'..'500') normalization. */
+export function normalizeTicketId(raw: string): string {
+  return normalizeTicketNumber(raw);
+}
+
+/** @deprecated Use isValidTicketNumber for strict 3-digit ('001'..'500') validation. */
 export function isValidSsdupTicketId(raw: string): boolean {
-  const norm = normalizeTicketId(raw);
-  const match = /^SSDUP-(\d{4})$/.exec(norm);
-  if (!match) return false;
-  const num = Number.parseInt(match[1], 10);
-  return num >= 1 && num <= 500;
+  return isValidTicketNumber(raw);
 }
 
 export function getRegistrationStatusLabelBn(status: RegistrationStatus): string {

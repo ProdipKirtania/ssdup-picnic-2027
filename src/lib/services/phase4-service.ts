@@ -746,7 +746,7 @@ export async function generateAdminReport(
     for (const r of activeRegs) {
       for (const p of r.participants) {
         rows.push([
-          p.ticket_code || `SSDUP-${String(p.ticket_serial).padStart(4, "0")}`,
+          p.ticket_code || String(p.ticket_serial).padStart(3, "0"),
           p.name,
           r.tracking_code,
           r.building_name_bn,
@@ -762,7 +762,7 @@ export async function generateAdminReport(
     }
     return {
       key,
-      title_bn: "টিকিট-ভিত্তিক আর্থিক রিপোর্ট (SSDUP-0001..0500)",
+      title_bn: "টিকিট-ভিত্তিক আর্থিক রিপোর্ট (001–500)",
       columns: [
         "টিকিট আইডি",
         "অংশগ্রহণকারীর নাম",
@@ -1218,7 +1218,7 @@ export async function generateAdminReport(
   const pb = await sbGetPaperBookOverview(supabase);
   return {
     key: "paper_book",
-    title_bn: "একীভূত টিকিট ইনভেন্টরি ও পেপার বুক রিপোর্ট (SSDUP-0001..0500)",
+    title_bn: "একীভূত টিকিট ইনভেন্টরি ও পেপার বুক রিপোর্ট (001–500)",
     columns: ["সিরিয়াল নং", "অবস্থা", "অংশগ্রহণকারী", "ট্র্যাকিং কোড", "ভয়েড কারণ"],
     rows: pb.usedOrVoidedSerials.map((s) => [
       String(s.serial_number).padStart(3, "0"),
