@@ -223,11 +223,11 @@ export async function updateRolePermissions(
     event_id: eventId,
     actor_type: actor.role,
     actor_id: actor.id,
-    actor_name: actor.name_bn,
     action: "ROLE_PERMISSIONS_UPDATED",
     entity_type: "role_permissions",
     entity_id: null,
     details: {
+      actor_name: actor.name_bn,
       role_code: roleCode,
       previous_permissions: existing?.permissions ?? [],
       new_permissions: sanitized,
@@ -370,11 +370,11 @@ export async function createRbacUser(
     event_id: eventId,
     actor_type: actor.role,
     actor_id: actor.id,
-    actor_name: actor.name_bn,
     action: "RBAC_USER_CREATED",
     entity_type: "users",
     entity_id: inserted.id,
     details: {
+      actor_name: actor.name_bn,
       full_name_bn: inserted.full_name_bn,
       email: inserted.email,
       phone: inserted.phone,
@@ -573,11 +573,11 @@ export async function updateRbacUser(
     event_id: eventId,
     actor_type: actor.role,
     actor_id: actor.id,
-    actor_name: actor.name_bn,
     action: "RBAC_USER_UPDATED",
     entity_type: "users",
     entity_id: userId,
     details: {
+      actor_name: actor.name_bn,
       previous: {
         role_code: existing.role_code,
         permission_mode: existing.permission_mode,

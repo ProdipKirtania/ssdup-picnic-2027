@@ -284,7 +284,7 @@ DECLARE
   v_db_user public.users%ROWTYPE;
   v_slot public.ticket_inventory%ROWTYPE;
   v_reg public.registrations%ROWTYPE;
-  v_fam public.families%ROWTYPE;
+  v_tracking_code TEXT := NULL;
   v_pay_ids UUID[] := ARRAY[]::UUID[];
   v_conflict_count INTEGER := 0;
   v_existing_idem RECORD;
@@ -411,7 +411,10 @@ BEGIN
         RAISE EXCEPTION 'PAYMENT_RECONCILIATION_REQUIRED';
       END IF;
 
-      SELECT * INTO v_fam FROM public.families WHERE id = v_reg.family_id LIMIT 1;
+      SELECT tracking_code INTO v_tracking_code
+      FROM public.families
+      WHERE id = v_reg.family_id
+      LIMIT 1;
     END IF;
   END IF;
 
@@ -469,16 +472,16 @@ BEGIN
       'previous_registration_id', v_slot.registration_id,
       'previous_participant_id', v_slot.participant_id,
       'previous_cancel_reason', v_slot.cancel_reason,
-      'tracking_code', v_fam.tracking_code,
+      'tracking_code', v_tracking_code,
       'related_payment_ids', v_pay_ids
     )
   );
 
   INSERT INTO public.audit_logs (
-    event_id, actor_type, actor_id, actor_name, action, entity_type, entity_id,
+    event_id, actor_type, actor_id, action, entity_type, entity_id,
     module, related_order_id, related_ticket_codes, details
   ) VALUES (
-    p_event_id, v_actor_role, v_actor_uuid, p_actor_name, 'TICKET_REACTIVATED',
+    p_event_id, v_actor_role, v_actor_uuid, 'TICKET_REACTIVATED',
     'ticket_inventory', v_slot.id, 'TICKET', v_slot.registration_id,
     ARRAY[v_slot.ticket_code],
     jsonb_build_object(
@@ -492,7 +495,7 @@ BEGIN
       'actor_role', v_actor_role,
       'actor_name', p_actor_name,
       'reason', v_clean_reason,
-      'tracking_code', v_fam.tracking_code,
+      'tracking_code', v_tracking_code,
       'previous_registration_id', v_slot.registration_id,
       'related_payment_ids', v_pay_ids
     )
@@ -519,7 +522,7 @@ BEGIN
     'ticket_code', v_slot.ticket_code,
     'previous_status', 'CANCELLED',
     'new_status', 'AVAILABLE',
-    'tracking_code', v_fam.tracking_code,
+    'tracking_code', v_tracking_code,
     'preserved_payment_count', COALESCE(array_length(v_pay_ids, 1), 0)
   );
 END;
@@ -550,7 +553,7 @@ DECLARE
   v_db_user public.users%ROWTYPE;
   v_slot public.ticket_inventory%ROWTYPE;
   v_reg public.registrations%ROWTYPE;
-  v_fam public.families%ROWTYPE;
+  v_tracking_code TEXT := NULL;
   v_remaining_active INTEGER := 0;
   v_pay_ids UUID[] := ARRAY[]::UUID[];
 BEGIN
@@ -630,7 +633,10 @@ BEGIN
   IF v_slot.registration_id IS NOT NULL THEN
     SELECT * INTO v_reg FROM public.registrations WHERE id = v_slot.registration_id FOR UPDATE;
     IF FOUND THEN
-      SELECT * INTO v_fam FROM public.families WHERE id = v_reg.family_id LIMIT 1;
+      SELECT tracking_code INTO v_tracking_code
+      FROM public.families
+      WHERE id = v_reg.family_id
+      LIMIT 1;
       SELECT COALESCE(ARRAY_AGG(id), ARRAY[]::UUID[])
       INTO v_pay_ids
       FROM public.payments
@@ -677,16 +683,16 @@ BEGIN
       'reason', v_clean_reason,
       'previous_registration_id', v_slot.registration_id,
       'previous_participant_id', v_slot.participant_id,
-      'tracking_code', v_fam.tracking_code,
+      'tracking_code', v_tracking_code,
       'related_payment_ids', v_pay_ids
     )
   );
 
   INSERT INTO public.audit_logs (
-    event_id, actor_type, actor_id, actor_name, action, entity_type, entity_id,
+    event_id, actor_type, actor_id, action, entity_type, entity_id,
     module, related_order_id, related_ticket_codes, details
   ) VALUES (
-    p_event_id, v_actor_role, v_actor_uuid, p_actor_name, 'TICKET_CANCELLED',
+    p_event_id, v_actor_role, v_actor_uuid, 'TICKET_CANCELLED',
     'ticket_inventory', v_slot.id, 'TICKET', v_slot.registration_id,
     ARRAY[v_slot.ticket_code],
     jsonb_build_object(
@@ -700,7 +706,7 @@ BEGIN
       'actor_role', v_actor_role,
       'actor_name', p_actor_name,
       'reason', v_clean_reason,
-      'tracking_code', v_fam.tracking_code,
+      'tracking_code', v_tracking_code,
       'previous_registration_id', v_slot.registration_id,
       'related_payment_ids', v_pay_ids
     )
@@ -726,7 +732,7 @@ BEGIN
     'ticket_code', v_slot.ticket_code,
     'previous_status', v_slot.inventory_status,
     'new_status', 'CANCELLED',
-    'tracking_code', v_fam.tracking_code,
+    'tracking_code', v_tracking_code,
     'preserved_payment_count', COALESCE(array_length(v_pay_ids, 1), 0)
   );
 END;

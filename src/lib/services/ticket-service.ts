@@ -986,7 +986,23 @@ export async function reactivateTicketSlot(
         409
       );
     }
-    throw error;
+    if (
+      error.code === "PGRST202" ||
+      msg.includes("Could not find the function") ||
+      msg.includes("admin_reactivate_ticket_slot")
+    ) {
+      throw new MockStoreError(
+        "MIGRATION_REQUIRED",
+        "ডাটাবেজে 031 মাইগ্রেশন (031_ticket_reactivation_and_rbac.sql) এখনো চালানো হয়নি। অনুগ্রহ করে Supabase SQL Editor-এ 031 মাইগ্রেশন রান করুন।",
+        500
+      );
+    }
+    console.error("[reactivateTicketSlot] Supabase RPC error:", error);
+    throw new MockStoreError(
+      "REACTIVATION_DB_ERROR",
+      `টিকিট রিয়্যাক্টিভেট করতে ডাটাবেজ ত্রুটি হয়েছে (${error.code || "DB"}: ${msg})।`,
+      500
+    );
   }
 
   return data as {
@@ -1068,7 +1084,23 @@ export async function cancelTicketSlot(
         409
       );
     }
-    throw error;
+    if (
+      error.code === "PGRST202" ||
+      msg.includes("Could not find the function") ||
+      msg.includes("admin_cancel_ticket_slot")
+    ) {
+      throw new MockStoreError(
+        "MIGRATION_REQUIRED",
+        "ডাটাবেজে 031 মাইগ্রেশন (031_ticket_reactivation_and_rbac.sql) এখনো চালানো হয়নি। অনুগ্রহ করে Supabase SQL Editor-এ 031 মাইগ্রেশন রান করুন।",
+        500
+      );
+    }
+    console.error("[cancelTicketSlot] Supabase RPC error:", error);
+    throw new MockStoreError(
+      "CANCEL_DB_ERROR",
+      `টিকিট বাতিল করতে ডাটাবেজ ত্রুটি হয়েছে (${error.code || "DB"}: ${msg})।`,
+      500
+    );
   }
 
   return data as {
