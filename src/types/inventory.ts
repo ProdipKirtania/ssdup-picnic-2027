@@ -150,7 +150,8 @@ export type AdminNotificationEventType =
   | "PAYMENT_APPROVED"
   | "PAYMENT_REJECTED"
   | "BOOKING_EXPIRED"
-  | "TICKET_CANCELLED";
+  | "TICKET_CANCELLED"
+  | "TICKET_REACTIVATED";
 
 export interface AdminNotificationRecord {
   id: string;

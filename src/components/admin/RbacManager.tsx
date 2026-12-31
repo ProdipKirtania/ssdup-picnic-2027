@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import {
   CONFIGURABLE_ROLES,
+  HISHAB_FORBIDDEN_PERMISSIONS,
   type PermissionCategoryGroup,
 } from "@/lib/auth/permission-catalog";
 import { toBengaliDigits } from "@/lib/bengali";
@@ -37,19 +38,22 @@ function PermissionCheckboxTree({
   tree,
   selected,
   disabled = false,
+  blockedCodes = [],
   onChange,
 }: {
   tree: PermissionCategoryGroup[];
   selected: AdminPermission[];
   disabled?: boolean;
+  blockedCodes?: AdminPermission[];
   onChange: (next: AdminPermission[]) => void;
 }) {
   const selectedSet = new Set(selected);
+  const blockedSet = new Set(blockedCodes);
 
   function toggleCategory(group: PermissionCategoryGroup) {
     if (disabled) return;
-    const codes = group.items.map((i) => i.code);
-    const allChecked = codes.every((c) => selectedSet.has(c));
+    const codes = group.items.map((i) => i.code).filter((c) => !blockedSet.has(c));
+    const allChecked = codes.length > 0 && codes.every((c) => selectedSet.has(c));
     const next = new Set(selectedSet);
     if (allChecked) {
       for (const c of codes) next.delete(c);
@@ -60,7 +64,7 @@ function PermissionCheckboxTree({
   }
 
   function toggleLeaf(code: AdminPermission) {
-    if (disabled) return;
+    if (disabled || blockedSet.has(code)) return;
     const next = new Set(selectedSet);
     if (next.has(code)) {
       next.delete(code);
@@ -115,19 +119,22 @@ function PermissionCheckboxTree({
 
             <div className="grid grid-cols-1 gap-2 border-t border-slate-100 p-3 sm:grid-cols-2">
               {group.items.map((item) => {
-                const isChecked = selectedSet.has(item.code);
+                const isBlocked = blockedSet.has(item.code);
+                const isChecked = !isBlocked && selectedSet.has(item.code);
                 return (
                   <label
                     key={item.code}
-                    className={`flex min-h-[48px] cursor-pointer items-start gap-2.5 rounded-xl border p-2.5 transition-colors ${
-                      isChecked
-                        ? "border-emerald-300 bg-emerald-50/50"
-                        : "border-slate-200 bg-white hover:bg-slate-50"
+                    className={`flex min-h-[48px] items-start gap-2.5 rounded-xl border p-2.5 transition-colors ${
+                      isBlocked
+                        ? "cursor-not-allowed border-red-200 bg-red-50/40 opacity-65"
+                        : isChecked
+                          ? "cursor-pointer border-emerald-300 bg-emerald-50/50"
+                          : "cursor-pointer border-slate-200 bg-white hover:bg-slate-50"
                     } ${disabled ? "cursor-not-allowed opacity-75" : ""}`}
                   >
                     <input
                       type="checkbox"
-                      disabled={disabled}
+                      disabled={disabled || isBlocked}
                       checked={isChecked}
                       onChange={() => toggleLeaf(item.code)}
                       className="mt-0.5 h-5 w-5 shrink-0 rounded border-slate-300 accent-[#286B50]"
@@ -135,6 +142,11 @@ function PermissionCheckboxTree({
                     <div className="min-w-0">
                       <p className="text-xs font-bold text-slate-900 sm:text-sm">
                         {item.label_bn}
+                        {isBlocked && (
+                          <span className="ml-1.5 rounded bg-red-100 px-1.5 py-0.5 text-[10px] font-bold text-red-700">
+                            হিসাব রোলে নিষিদ্ধ
+                          </span>
+                        )}
                       </p>
                       <p className="text-[11px] leading-snug text-slate-500">
                         {item.description_bn}
@@ -536,6 +548,9 @@ export function RbacManager({ currentUserId }: { currentUserId: string }) {
           <PermissionCheckboxTree
             tree={tree}
             selected={draftRolePerms}
+            blockedCodes={
+              selectedRoleCode === "HISHAB" ? HISHAB_FORBIDDEN_PERMISSIONS : []
+            }
             onChange={setDraftRolePerms}
           />
         </div>
@@ -816,6 +831,9 @@ export function RbacManager({ currentUserId }: { currentUserId: string }) {
                       <PermissionCheckboxTree
                         tree={tree}
                         selected={uCustomPerms}
+                        blockedCodes={
+                          uRole === "HISHAB" ? HISHAB_FORBIDDEN_PERMISSIONS : []
+                        }
                         onChange={setUCustomPerms}
                       />
                     </div>

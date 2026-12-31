@@ -3,6 +3,7 @@ import { AdminAccessDenied, AdminShell } from "@/components/admin/AdminShell";
 import { RegistrationsManager } from "@/components/admin/RegistrationsManager";
 import { getOrganizerLogoSrc } from "@/lib/assets";
 import {
+  canCancelTicket,
   hasFinancialAccess,
   hasPermission,
   isSuperAdmin,
@@ -47,6 +48,7 @@ export default async function AdminRegistrationsPage() {
 
         <RegistrationsManager
           canEditRegistration={hasPermission(user, "REGISTRATION")}
+          canCancelTicket={canCancelTicket(user)}
           canVoidRegistration={isSuperAdmin(user)}
           canEnterPayment={hasPermission(user, "PAYMENT_ENTRY")}
           canSeeFinance={hasFinancialAccess(user)}

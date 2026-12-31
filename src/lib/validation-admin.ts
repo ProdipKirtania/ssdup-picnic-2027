@@ -270,6 +270,15 @@ export const voidReasonSchema = z.object({
   reason: z.string().trim().min(3, "কারণ কমপক্ষে ৩ অক্ষরে লিখুন").max(250),
 });
 
+export const ticketReactivateSchema = z.object({
+  reason: z.string().trim().min(3, "পুনরায় সক্রিয় করার কারণ কমপক্ষে ৩ অক্ষরে লিখুন").max(250),
+  idempotency_key: z.string().trim().max(120).optional(),
+});
+
+export const ticketCancelSchema = z.object({
+  reason: z.string().trim().min(3, "টিকিট বাতিলের কারণ কমপক্ষে ৩ অক্ষরে লিখুন").max(250),
+});
+
 export const cashHandoverCreateSchema = z.object({
   to_name_bn: z
     .string()

@@ -71,6 +71,11 @@ export const PERMISSION_TREE: PermissionCategoryGroup[] = [
         description_bn: "ভেন্যু, খাবার, পরিবহন ও অন্যান্য খরচ যুক্ত/বাতিল",
       },
       {
+        code: "FINANCE_EXPENSE_APPROVE",
+        label_bn: "খরচ অনুমোদন ও রিভিউ (Expense Approve)",
+        description_bn: "আর্থিক খরচের আবেদন অনুমোদন বা বাতিল সিদ্ধান্ত প্রদান",
+      },
+      {
         code: "FINANCE_DONATIONS",
         label_bn: "অনুদান ও স্পন্সরশিপ (Donations & Sponsorship)",
         description_bn: "অনুদান ও স্পন্সরশিপ রেকর্ড ও পরিচালনা",
@@ -111,6 +116,21 @@ export const PERMISSION_TREE: PermissionCategoryGroup[] = [
         code: "TICKET_INVENTORY_VIEW",
         label_bn: "৫০০ টিকিট ভিজ্যুয়াল ইনভেন্টরি গ্রিড",
         description_bn: "৫০০টি টিকিটের লাইভ খালি/বুকড/বিক্রিত স্ট্যাটাস গ্রিড দেখা",
+      },
+      {
+        code: "TICKET_INVENTORY_MANAGE",
+        label_bn: "টিকিট ইনভেন্টরি ও স্লট ব্যবস্থাপনা",
+        description_bn: "৫০০ টিকিটের ইনভেন্টরি রিজার্ভেশন, রিলিজ ও স্লট নিয়ন্ত্রণ",
+      },
+      {
+        code: "TICKET_CANCEL",
+        label_bn: "টিকিট ও নিবন্ধন বাতিল (Cancel / Revoke)",
+        description_bn: "টিকিট বা নিবন্ধন বাতিল করা (হিসাব রোলের জন্য সর্বদা নিষিদ্ধ)",
+      },
+      {
+        code: "TICKET_REACTIVATE",
+        label_bn: "বাতিল টিকিট পুনরায় সক্রিয় করা (Reactivate)",
+        description_bn: "শুধুমাত্র CANCELLED টিকিট পুনরায় AVAILABLE করা (হিসাব রোলের জন্য নিষিদ্ধ)",
       },
       {
         code: "PAPERBOOK_SCAN_SELL",
@@ -187,6 +207,16 @@ export const PERMISSION_TREE: PermissionCategoryGroup[] = [
         description_bn: "সিস্টেমের সব পরিবর্তন ও অনুমোদনের ইতিহাস দেখা",
       },
       {
+        code: "USER_MANAGE",
+        label_bn: "ইউজার অ্যাকাউন্ট পরিচালনা (User Manage)",
+        description_bn: "নতুন স্টাফ/কমিটি ইউজার তৈরি ও অ্যাকাউন্ট সক্রিয়/নিষ্ক্রিয় করা",
+      },
+      {
+        code: "ROLE_PERMISSION_MANAGE",
+        label_bn: "রোল ও পারমিশন নিয়ন্ত্রণ (Role & Permission)",
+        description_bn: "প্রতিটি রোলের মডিউল ও অ্যাকশন পারমিশন নির্ধারণ করা",
+      },
+      {
         code: "SYSTEM_SETTINGS",
         label_bn: "সিস্টেম সেটিংস ও ল্যান্ডিং ছবি",
         description_bn: "বিল্ডিং সেটআপ, হিরো কভার/গ্যালারি ও রিজার্ভেশন সময়",
@@ -249,6 +279,7 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<UserRole, AdminPermission[]> = {
     "ASSISTED_REGISTRATION",
     "TICKET_SEARCH",
     "TICKET_INVENTORY_VIEW",
+    "TICKET_CANCEL",
     "PAPERBOOK_SCAN_SELL",
     "TICKET_PRINT",
     "PAPER_BOOK",
@@ -268,6 +299,7 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<UserRole, AdminPermission[]> = {
     "PAYMENT_ENTRY",
     "CASH_HANDOVER",
     "FINANCE_EXPENSES",
+    "FINANCE_EXPENSE_APPROVE",
     "FINANCE_DONATIONS",
     "REPORTS",
     "TICKET_INVENTORY_VIEW",
@@ -285,7 +317,69 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<UserRole, AdminPermission[]> = {
   VOLUNTEER: ["DASHBOARD", "DASHBOARD_OPS", "CHECKIN"],
 };
 
-export function sanitizePermissionList(list: string[]): AdminPermission[] {
-  const validSet = new Set<string>(ALL_PERMISSIONS);
-  return Array.from(new Set(list.filter((item) => validSet.has(item)))) as AdminPermission[];
+/**
+ * Hard RBAC invariant: HISHAB (Accountant) must NEVER hold ticket cancellation,
+ * reactivation, inventory modification, or user/role management permissions.
+ */
+export const HISHAB_FORBIDDEN_PERMISSIONS: AdminPermission[] = [
+  "TICKET_CANCEL",
+  "TICKET_REACTIVATE",
+  "TICKET_INVENTORY_MANAGE",
+  "PAPERBOOK_SCAN_SELL",
+  "PAPER_BOOK",
+  "USER_MANAGE",
+  "ROLE_PERMISSION_MANAGE",
+];
+
+export const PERMISSION_CANONICAL_ALIASES: Record<string, AdminPermission> = {
+  "ticket.view": "TICKET_INVENTORY_VIEW",
+  "ticket.book": "ASSISTED_REGISTRATION",
+  "ticket.cancel": "TICKET_CANCEL",
+  "ticket.reactivate": "TICKET_REACTIVATE",
+  "ticket.inventory.manage": "TICKET_INVENTORY_MANAGE",
+  "participant.view": "TICKET_SEARCH",
+  "participant.register": "ASSISTED_REGISTRATION",
+  "participant.update": "REGISTRATION",
+  "payment.view": "FINANCE_DASHBOARD",
+  "payment.submit": "PAYMENT_ENTRY",
+  "payment.verify": "PAYMENT_VERIFY",
+  "finance.cash_collection": "PAYMENT_ENTRY",
+  "finance.cash_handover": "CASH_HANDOVER",
+  "finance.expense.manage": "FINANCE_EXPENSES",
+  "finance.expense.approve": "FINANCE_EXPENSE_APPROVE",
+  "finance.report.view": "REPORTS",
+  "user.manage": "USER_MANAGE",
+  "role.manage": "ROLE_PERMISSION_MANAGE",
+  "permission.manage": "ROLE_PERMISSION_MANAGE",
+  "audit.view": "AUDIT_LOGS",
+};
+
+export function normalizePermissionCode(raw: string): AdminPermission | null {
+  const trimmed = String(raw || "").trim();
+  if (!trimmed) return null;
+  if ((ALL_PERMISSIONS as string[]).includes(trimmed)) {
+    return trimmed as AdminPermission;
+  }
+  const lower = trimmed.toLowerCase();
+  return PERMISSION_CANONICAL_ALIASES[lower] ?? null;
+}
+
+export function sanitizePermissionList(
+  list: string[],
+  roleCode?: UserRole
+): AdminPermission[] {
+  const normalized = list
+    .map((item) => normalizePermissionCode(item))
+    .filter((item): item is AdminPermission => Boolean(item));
+  const unique = Array.from(new Set(normalized));
+  if (roleCode === "HISHAB") {
+    const blocked = new Set<AdminPermission>(HISHAB_FORBIDDEN_PERMISSIONS);
+    return unique.filter((p) => !blocked.has(p));
+  }
+  return unique;
+}
+
+export function findForbiddenHishabPermissions(list: string[]): AdminPermission[] {
+  const blocked = new Set<AdminPermission>(HISHAB_FORBIDDEN_PERMISSIONS);
+  return sanitizePermissionList(list).filter((p) => blocked.has(p));
 }

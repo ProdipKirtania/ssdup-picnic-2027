@@ -6,6 +6,8 @@ import {
 } from "@/components/admin/TicketInventoryGrid";
 import { getOrganizerLogoSrc } from "@/lib/assets";
 import {
+  canCancelTicket,
+  canReactivateTicket,
   hasAnyPermission,
   hasFinancialAccess,
   isSuperAdmin,
@@ -75,6 +77,8 @@ export default async function AdminInventoryPage({
           canScanSell={canScanSell}
           canViewFinance={canFinance}
           isSuperAdmin={isSuperAdmin(user)}
+          canReactivate={canReactivateTicket(user)}
+          canCancel={canCancelTicket(user)}
           initialSelectedTicketCode={sp?.ticket || ""}
         />
       </div>

@@ -1,6 +1,7 @@
 import {
   ALL_PERMISSIONS,
   DEFAULT_ROLE_PERMISSIONS,
+  findForbiddenHishabPermissions,
   ROLE_META,
   sanitizePermissionList,
 } from "@/lib/auth/permission-catalog";
@@ -34,10 +35,11 @@ function computeEffectiveSupabasePermissions(
     return [...ALL_PERMISSIONS];
   }
   if (permissionMode === "CUSTOM") {
-    return sanitizePermissionList(userPermissions || []);
+    return sanitizePermissionList(userPermissions || [], roleCode);
   }
-  return (
-    rolePermissionsMap.get(roleCode) || [...DEFAULT_ROLE_PERMISSIONS[roleCode]]
+  return sanitizePermissionList(
+    rolePermissionsMap.get(roleCode) || [...DEFAULT_ROLE_PERMISSIONS[roleCode]],
+    roleCode
   );
 }
 
@@ -69,7 +71,7 @@ export async function resolveLiveSessionUserFromDb(
   if (roleCode === "SUPER_ADMIN") {
     effectivePermissions = [...ALL_PERMISSIONS];
   } else if (permissionMode === "CUSTOM") {
-    effectivePermissions = sanitizePermissionList(userRow.permissions || []);
+    effectivePermissions = sanitizePermissionList(userRow.permissions || [], roleCode);
   } else {
     const { data: rpRow } = await supabase
       .from("role_permissions")
@@ -77,8 +79,8 @@ export async function resolveLiveSessionUserFromDb(
       .eq("role_code", roleCode)
       .maybeSingle();
     effectivePermissions = rpRow?.permissions
-      ? sanitizePermissionList(rpRow.permissions)
-      : [...DEFAULT_ROLE_PERMISSIONS[roleCode]];
+      ? sanitizePermissionList(rpRow.permissions, roleCode)
+      : sanitizePermissionList([...DEFAULT_ROLE_PERMISSIONS[roleCode]], roleCode);
   }
 
   return {
@@ -188,6 +190,16 @@ export async function updateRolePermissions(
   }
 
   const sanitized = sanitizePermissionList(permissions);
+  if (roleCode === "HISHAB") {
+    const forbidden = findForbiddenHishabPermissions(permissions);
+    if (forbidden.length > 0) {
+      throw new MockStoreError(
+        "HISHAB_FORBIDDEN_PERMISSIONS",
+        "হিসাব (Hishab) রোলে টিকিট বাতিল, পুনঃসক্রিয়করণ, ইনভেন্টরি পরিবর্তন বা ইউজার-রোল ব্যবস্থাপনার অনুমতি দেওয়া যাবে না।",
+        403
+      );
+    }
+  }
   const { data: existing } = await supabase
     .from("role_permissions")
     .select("permissions")
@@ -316,9 +328,19 @@ export async function createRbacUser(
 
   const mode: PermissionMode =
     input.role_code === "SUPER_ADMIN" ? "ROLE_DEFAULT" : input.permission_mode;
+  if (input.role_code === "HISHAB" && mode === "CUSTOM") {
+    const forbidden = findForbiddenHishabPermissions(input.permissions);
+    if (forbidden.length > 0) {
+      throw new MockStoreError(
+        "HISHAB_FORBIDDEN_PERMISSIONS",
+        "হিসাব (Hishab) অ্যাকাউন্টে টিকিট বাতিল, পুনঃসক্রিয়করণ, ইনভেন্টরি পরিবর্তন বা ইউজার-রোল ব্যবস্থাপনার অনুমতি দেওয়া যাবে না।",
+        403
+      );
+    }
+  }
   const sanitizedPerms =
     mode === "CUSTOM"
-      ? sanitizePermissionList(input.permissions)
+      ? sanitizePermissionList(input.permissions, input.role_code)
       : [...DEFAULT_ROLE_PERMISSIONS[input.role_code]];
 
   const { data: inserted, error: insertErr } = await supabase
@@ -410,6 +432,16 @@ export async function updateRbacUser(
         400
       );
     }
+    if (
+      (input.permission_mode && input.permission_mode !== existing.permission_mode) ||
+      input.permissions !== undefined
+    ) {
+      throw new MockStoreError(
+        "SELF_PERMISSION_MODIFICATION_FORBIDDEN",
+        "নিজের অ্যাকাউন্টের পারমিশন নিজে পরিবর্তন করা অনুমোদিত নয়।",
+        403
+      );
+    }
   }
 
   const nextEmail =
@@ -471,10 +503,22 @@ export async function updateRbacUser(
     nextRole === "SUPER_ADMIN"
       ? "ROLE_DEFAULT"
       : ((input.permission_mode || existing.permission_mode || "ROLE_DEFAULT") as PermissionMode);
+  if (
+    nextRole === "HISHAB" &&
+    nextMode === "CUSTOM" &&
+    input.permissions !== undefined &&
+    findForbiddenHishabPermissions(input.permissions).length > 0
+  ) {
+    throw new MockStoreError(
+      "HISHAB_FORBIDDEN_PERMISSIONS",
+      "হিসাব (Hishab) অ্যাকাউন্টে টিকিট বাতিল, পুনঃসক্রিয়করণ, ইনভেন্টরি পরিবর্তন বা ইউজার-রোল ব্যবস্থাপনার অনুমতি দেওয়া যাবে না।",
+      403
+    );
+  }
   const nextPerms =
     input.permissions !== undefined
-      ? sanitizePermissionList(input.permissions)
-      : sanitizePermissionList(existing.permissions || []);
+      ? sanitizePermissionList(input.permissions, nextRole)
+      : sanitizePermissionList(existing.permissions || [], nextRole);
 
   const nextAuthEmail =
     nextEmail || existing.auth_email || `u.${nextPhone}@phone.ssdup.local`;

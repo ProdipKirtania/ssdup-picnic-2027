@@ -28,6 +28,7 @@ export type AdminPermission =
   | "PAYMENT_ENTRY"
   | "CASH_HANDOVER"
   | "FINANCE_EXPENSES"
+  | "FINANCE_EXPENSE_APPROVE"
   | "FINANCE_DONATIONS"
   | "FINANCE_SETTINGS"
   | "REPORTS"
@@ -35,6 +36,9 @@ export type AdminPermission =
   | "ASSISTED_REGISTRATION"
   | "TICKET_SEARCH"
   | "TICKET_INVENTORY_VIEW"
+  | "TICKET_INVENTORY_MANAGE"
+  | "TICKET_CANCEL"
+  | "TICKET_REACTIVATE"
   | "PAPERBOOK_SCAN_SELL"
   | "TICKET_PRINT"
   | "PAPER_BOOK"
@@ -47,6 +51,8 @@ export type AdminPermission =
   | "NOTIFICATIONS_FINANCE"
   | "NOTIFICATIONS_OPS"
   | "AUDIT_LOGS"
+  | "USER_MANAGE"
+  | "ROLE_PERMISSION_MANAGE"
   | "SYSTEM_SETTINGS";
 
 export interface AdminSessionUser {

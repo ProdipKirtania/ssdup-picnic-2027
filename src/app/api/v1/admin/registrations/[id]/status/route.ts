@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { isSuperAdmin } from "@/lib/auth/rbac";
+import { canCancelTicket, isSuperAdmin } from "@/lib/auth/rbac";
 import { requireAdminApiAccess } from "@/lib/auth/session";
 import {
   handleAdminApiError,
@@ -31,11 +31,35 @@ export async function PATCH(
       );
     }
 
+    if (
+      (parsed.data.status === "VOID" || parsed.data.status === "REJECTED") &&
+      user.role === "HISHAB"
+    ) {
+      return NextResponse.json(
+        {
+          error: "FORBIDDEN",
+          message_bn:
+            "হিসাব (Hishab) রোল থেকে কোনো টিকিট বা নিবন্ধন বাতিল করা অনুমোদিত নয়।",
+        },
+        { status: 403 }
+      );
+    }
+
     if (parsed.data.status === "VOID" && !isSuperAdmin(user)) {
       return NextResponse.json(
         {
           error: "FORBIDDEN",
           message_bn: "নিবন্ধন ভয়েড (VOID) করতে সুপার অ্যাডমিনের অনুমতি প্রয়োজন।",
+        },
+        { status: 403 }
+      );
+    }
+
+    if (parsed.data.status === "REJECTED" && !canCancelTicket(user)) {
+      return NextResponse.json(
+        {
+          error: "FORBIDDEN",
+          message_bn: "টিকিট ও নিবন্ধন বাতিল করার অনুমতি আপনার নেই।",
         },
         { status: 403 }
       );

@@ -64,6 +64,7 @@ function downloadCsvFile(filename: string, headers: string[], rows: Array<Array<
 
 interface RegistrationsManagerProps {
   canEditRegistration: boolean;
+  canCancelTicket: boolean;
   canVoidRegistration: boolean;
   canEnterPayment: boolean;
   canSeeFinance: boolean;
@@ -71,6 +72,7 @@ interface RegistrationsManagerProps {
 
 export function RegistrationsManager({
   canEditRegistration,
+  canCancelTicket,
   canVoidRegistration,
   canEnterPayment,
   canSeeFinance,
@@ -983,7 +985,7 @@ export function RegistrationsManager({
                       </button>
                     )}
 
-                  {canEditRegistration &&
+                  {canCancelTicket &&
                     reg.registration_status !== "REJECTED" && (
                       <button
                         type="button"

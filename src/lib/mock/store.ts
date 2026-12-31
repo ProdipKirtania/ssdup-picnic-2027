@@ -75,6 +75,7 @@ import type {
 import {
   ALL_PERMISSIONS,
   DEFAULT_ROLE_PERMISSIONS,
+  findForbiddenHishabPermissions,
   ROLE_META,
   sanitizePermissionList,
 } from "@/lib/auth/permission-catalog";
@@ -90,7 +91,11 @@ import {
   normalizeDigits,
   normalizeTicketNumber,
 } from "@/lib/bengali";
-import { hasFinancialAccess } from "@/lib/auth/rbac";
+import {
+  canCancelTicket,
+  canReactivateTicket,
+  hasFinancialAccess,
+} from "@/lib/auth/rbac";
 import {
   buildRaffleWhatsappAnnouncement,
   computeRafflePoolHash,
@@ -1747,6 +1752,12 @@ function cancelInventoryTicketsForRegistration(
         actor_name: actor.name,
         reason: reason || "CANCELLED",
         metadata: {
+          action_type: "TICKET_CANCELLED",
+          ticket_uuid: slot.id,
+          ticket_number: slot.ticket_code,
+          actor_user_id: actor.id,
+          actor_role: actor.type,
+          reason: reason || "CANCELLED",
           registration_id: registrationId,
           participant_id: slot.participant_id,
         },
@@ -3729,6 +3740,30 @@ export function updateMockRegistrationStatus(
   status: "CONFIRMED" | "REJECTED" | "VOID",
   reason: string
 ): AdminRegistrationRecord {
+  if (status === "REJECTED" || status === "VOID") {
+    if (actor.role === "HISHAB") {
+      throw new MockStoreError(
+        "FORBIDDEN",
+        "হিসাব (Hishab) রোল থেকে কোনো টিকিট বা নিবন্ধন বাতিল করা অনুমোদিত নয়।",
+        403
+      );
+    }
+    if (status === "VOID" && actor.role !== "SUPER_ADMIN") {
+      throw new MockStoreError(
+        "FORBIDDEN",
+        "নিবন্ধন ভয়েড (VOID) করতে সুপার অ্যাডমিনের অনুমতি প্রয়োজন।",
+        403
+      );
+    }
+    if (!canCancelTicket(actor)) {
+      throw new MockStoreError(
+        "FORBIDDEN",
+        "টিকিট বা নিবন্ধন বাতিল করার অনুমতি আপনার নেই।",
+        403
+      );
+    }
+  }
+
   const state = loadState();
   const reg = state.registrations.find((r) => r.id === registrationId);
   if (!reg) {
@@ -3737,6 +3772,9 @@ export function updateMockRegistrationStatus(
 
   const prevStatus = reg.registration_status;
   reg.registration_status = status;
+  if (status === "VOID" || status === "REJECTED") {
+    reg.booking_status = "CANCELLED";
+  }
   if (reason) {
     reg.void_reason = reason;
   }
@@ -6831,6 +6869,29 @@ export function revokeMockParticipantTicket(
   participantId: string,
   reason: string
 ): void {
+  if (actor.role === "HISHAB") {
+    throw new MockStoreError(
+      "FORBIDDEN",
+      "হিসাব (Hishab) রোল থেকে টিকিট বাতিল করা নিষিদ্ধ।",
+      403
+    );
+  }
+  if (!canCancelTicket(actor)) {
+    throw new MockStoreError(
+      "FORBIDDEN",
+      "টিকিট বাতিল করার অনুমতি আপনার নেই।",
+      403
+    );
+  }
+  const cleanReason = reason.trim();
+  if (cleanReason.length < 3) {
+    throw new MockStoreError(
+      "VALIDATION_ERROR",
+      "বাতিলের কারণ কমপক্ষে ৩ অক্ষরে লিখুন।",
+      400
+    );
+  }
+
   const state = loadState();
   const participant = state.participants.find((p) => p.id === participantId);
   if (!participant) {
@@ -6849,11 +6910,49 @@ export function revokeMockParticipantTicket(
 
   const now = new Date().toISOString();
   ensured.ticket.status = "REVOKED";
-  ensured.ticket.revoked_reason = reason;
+  ensured.ticket.revoked_reason = cleanReason;
   ensured.ticket.revoked_at = now;
   if (ensured.qrToken) {
     ensured.qrToken.status = "REVOKED";
     ensured.qrToken.revoked_at = now;
+  }
+
+  const slot = state.ticketInventory.find(
+    (s) =>
+      s.participant_id === participant.id ||
+      (participant.ticket_code && s.ticket_code === participant.ticket_code)
+  );
+  if (slot && (slot.inventory_status === "RESERVED" || slot.inventory_status === "SOLD")) {
+    const prevStatus = slot.inventory_status;
+    slot.inventory_status = "CANCELLED";
+    slot.cancelled_at = now;
+    slot.cancel_reason = cleanReason;
+    slot.reserved_until = null;
+    slot.updated_at = now;
+
+    state.ticketLifecycleLogs.unshift({
+      id: crypto.randomUUID(),
+      event_id: DEFAULT_EVENT.id,
+      ticket_id: slot.id,
+      ticket_code: slot.ticket_code,
+      previous_status: prevStatus,
+      new_status: "CANCELLED",
+      actor_type: actor.role,
+      actor_id: actor.id,
+      actor_name: actor.name_bn,
+      reason: `TICKET_REVOKED: ${cleanReason}`,
+      metadata: {
+        action_type: "TICKET_REVOKED",
+        ticket_uuid: slot.id,
+        ticket_number: slot.ticket_code,
+        actor_user_id: actor.id,
+        actor_role: actor.role,
+        reason: cleanReason,
+        participant_id: participant.id,
+        registration_id: reg.id,
+      },
+      created_at: now,
+    });
   }
 
   appendAudit(
@@ -6861,14 +6960,29 @@ export function revokeMockParticipantTicket(
     { type: actor.role, id: actor.id, name: actor.name_bn },
     "TICKET_REVOKED",
     "tickets",
-    ensured.ticket.id,
+    slot?.id ?? ensured.ticket.id,
     {
+      module: "TICKET",
+      ticket_uuid: slot?.id ?? null,
+      ticket_number: slot?.ticket_code ?? participant.ticket_code ?? null,
+      previous_status: slot ? "RESERVED_OR_SOLD" : ensured.ticket.status,
+      new_status: "CANCELLED",
+      action_type: "TICKET_REVOKED",
+      actor_user_id: actor.id,
+      actor_role: actor.role,
       participant_id: participant.id,
+      registration_id: reg.id,
       ticket_serial: participant.ticket_serial,
-      reason,
+      reason: cleanReason,
     }
   );
   saveState(state);
+  if (slot) {
+    emitAdminRealtimePulse({
+      type: "INVENTORY_CHANGED",
+      ticket_code: slot.ticket_code,
+    });
+  }
 }
 
 export function listMockPrintableTickets(filters?: {
@@ -9729,6 +9843,504 @@ export function releaseMockTicketSlot(
   };
 }
 
+export function reactivateMockTicketSlot(
+  actor: AdminSessionUser,
+  rawTicketCode: string,
+  reason: string,
+  idempotencyKey?: string
+): {
+  reactivated: boolean;
+  idempotent_replay: boolean;
+  ticket_uuid: string;
+  ticket_number: string;
+  ticket_code: string;
+  previous_status: TicketInventoryStatus;
+  new_status: TicketInventoryStatus;
+  tracking_code: string | null;
+  preserved_payment_count: number;
+} {
+  if (actor.role === "HISHAB") {
+    throw new MockStoreError(
+      "FORBIDDEN",
+      "হিসাব (Hishab) রোল থেকে বাতিল টিকিট পুনরায় সক্রিয় করা কঠোরভাবে নিষিদ্ধ।",
+      403
+    );
+  }
+  if (!canReactivateTicket(actor)) {
+    throw new MockStoreError(
+      "FORBIDDEN",
+      "বাতিল টিকিট পুনরায় সক্রিয় করার অনুমতি শুধুমাত্র সুপার অ্যাডমিন বা অনুমোদিত রোলের রয়েছে।",
+      403
+    );
+  }
+
+  const cleanReason = reason.trim();
+  if (cleanReason.length < 3) {
+    throw new MockStoreError(
+      "VALIDATION_ERROR",
+      "পুনরায় সক্রিয় করার সুনির্দিষ্ট কারণ (কমপক্ষে ৩ অক্ষর) লিখুন।",
+      400
+    );
+  }
+
+  const cleanIdem = idempotencyKey?.trim() || "";
+  const cleanCode = normalizeTicketNumber(rawTicketCode);
+  if (!isValidTicketNumber(cleanCode)) {
+    throw new MockStoreError(
+      "VALIDATION_ERROR",
+      "সঠিক ৩ ডিজিটের টিকিট নম্বর (001–500) দিন।",
+      400
+    );
+  }
+
+  const state = loadState();
+  if (cleanIdem) {
+    const existingLog = state.ticketLifecycleLogs.find(
+      (log) =>
+        log.ticket_code === cleanCode &&
+        (log.metadata as Record<string, unknown> | undefined)?.action_type ===
+          "TICKET_REACTIVATED" &&
+        (log.metadata as Record<string, unknown> | undefined)?.idempotency_key ===
+          cleanIdem
+    );
+    if (existingLog) {
+      return {
+        reactivated: true,
+        idempotent_replay: true,
+        ticket_uuid: existingLog.ticket_id,
+        ticket_number: existingLog.ticket_code,
+        ticket_code: existingLog.ticket_code,
+        previous_status: existingLog.previous_status as TicketInventoryStatus,
+        new_status: existingLog.new_status as TicketInventoryStatus,
+        tracking_code:
+          ((existingLog.metadata as Record<string, unknown> | undefined)
+            ?.tracking_code as string | null) ?? null,
+        preserved_payment_count: Array.isArray(
+          (existingLog.metadata as Record<string, unknown> | undefined)
+            ?.related_payment_ids
+        )
+          ? (
+              (existingLog.metadata as Record<string, unknown>)
+                .related_payment_ids as unknown[]
+            ).length
+          : 0,
+      };
+    }
+  }
+
+  const slot = state.ticketInventory.find((t) => t.ticket_code === cleanCode);
+  if (!slot) {
+    throw new MockStoreError("NOT_FOUND", "টিকিটটি খুঁজে পাওয়া যায়নি।", 404);
+  }
+
+  if (slot.inventory_status === "AVAILABLE") {
+    throw new MockStoreError(
+      "TICKET_ALREADY_AVAILABLE",
+      "এই টিকিটটি ইতিমধ্যেই সক্রিয় ও খালি (AVAILABLE) রয়েছে।",
+      409
+    );
+  }
+  if (slot.inventory_status === "SOLD") {
+    throw new MockStoreError(
+      "TICKET_SOLD_CANNOT_REACTIVATE",
+      "বিক্রিত (SOLD) টিকিট পুনরায় সক্রিয় করা যাবে না। কেবল CANCELLED টিকিটই সক্রিয় করা যায়।",
+      409
+    );
+  }
+  if (slot.inventory_status !== "CANCELLED") {
+    throw new MockStoreError(
+      "TICKET_NOT_CANCELLED",
+      `টিকিটটি বর্তমানে ${slot.inventory_status} অবস্থায় রয়েছে। কেবল CANCELLED টিকিটই পুনরায় সক্রিয় করা যাবে।`,
+      409
+    );
+  }
+
+  // Check duplicate slot conflict in inventory
+  const dupConflict = state.ticketInventory.some(
+    (other) =>
+      other.id !== slot.id &&
+      (other.ticket_code === slot.ticket_code || other.ticket_seq === slot.ticket_seq)
+  );
+  if (dupConflict) {
+    throw new MockStoreError(
+      "INVENTORY_SLOT_CONFLICT",
+      "ইনভেন্টরিতে ডুপ্লিকেট টিকিট স্লট পাওয়া গেছে। সমন্বয় না করে সক্রিয় করা যাবে না।",
+      409
+    );
+  }
+
+  const prevRegId = slot.registration_id;
+  const prevParticipantId = slot.participant_id;
+  const prevCancelReason = slot.cancel_reason;
+  const reg = prevRegId
+    ? state.registrations.find((r) => r.id === prevRegId)
+    : undefined;
+  const fam = reg
+    ? state.families.find((f) => f.id === reg.family_id)
+    : undefined;
+  const relatedPayments = reg
+    ? state.payments.filter((pm) => pm.registration_id === reg.id)
+    : [];
+
+  if (reg) {
+    if (reg.registration_status !== "REJECTED" && reg.registration_status !== "VOID") {
+      throw new MockStoreError(
+        "ACTIVE_REGISTRATION_CONFLICT",
+        "এই টিকিটের সাথে এখনো একটি সক্রিয় নিবন্ধন যুক্ত রয়েছে। আগে সংশ্লিষ্ট নিবন্ধন বাতিল করুন।",
+        409
+      );
+    }
+
+    const hasUnreconciledPayment =
+      reg.paid_amount > 0 ||
+      reg.payment_status === "PAID" ||
+      reg.payment_status === "PARTIAL" ||
+      reg.payment_status === "REFUND_PENDING" ||
+      relatedPayments.some(
+        (pm) =>
+          pm.status === "VERIFIED" ||
+          pm.status === "PENDING_VERIFICATION" ||
+          pm.status === "REFUNDED" ||
+          Boolean(pm.needs_reconciliation)
+      );
+
+    if (hasUnreconciledPayment) {
+      throw new MockStoreError(
+        "PAYMENT_RECONCILIATION_REQUIRED",
+        "এই বাতিল টিকিটের সাথে যাচাইকৃত বা অপেক্ষমাণ পেমেন্ট/অর্থের ইতিহাস রয়েছে। পেমেন্ট সমন্বয় (Reconciliation) ছাড়া সরাসরি AVAILABLE করা যাবে না।",
+        409
+      );
+    }
+  }
+
+  // Ensure no active registration participant still points to this ticket_code
+  const lingeringActiveParticipant = state.participants.some((p) => {
+    if (p.ticket_code !== slot.ticket_code) return false;
+    const pReg = state.registrations.find((r) => r.id === p.registration_id);
+    if (!pReg) return false;
+    return (
+      (pReg.registration_status !== "REJECTED" &&
+        pReg.registration_status !== "VOID") ||
+      pReg.paid_amount > 0 ||
+      pReg.payment_status === "PAID" ||
+      pReg.payment_status === "PARTIAL" ||
+      pReg.payment_status === "REFUND_PENDING"
+    );
+  });
+  if (lingeringActiveParticipant) {
+    throw new MockStoreError(
+      "ACTIVE_REGISTRATION_CONFLICT",
+      "এই টিকিট নম্বরে একটি সক্রিয় অংশগ্রহণকারী রেকর্ড রয়েছে। পুনঃসক্রিয় করা সম্ভব নয়।",
+      409
+    );
+  }
+
+  // Preserve historical participant, registration, and payment records untouched;
+  // only unbind active ticket_code from the cancelled historical participant row.
+  if (prevParticipantId) {
+    const part = state.participants.find((p) => p.id === prevParticipantId);
+    if (part) {
+      part.legacy_ticket_serial = part.legacy_ticket_serial ?? part.ticket_serial;
+      part.ticket_code = null;
+    }
+  }
+
+  const now = new Date().toISOString();
+  // Reuse the same slot UUID, 3-digit ticket number, and pre-generated QR identity
+  slot.inventory_status = "AVAILABLE";
+  slot.sales_channel = null;
+  slot.registration_id = null;
+  slot.participant_id = null;
+  slot.reserved_at = null;
+  slot.reserved_until = null;
+  slot.sold_at = null;
+  slot.cancelled_at = null;
+  slot.cancel_reason = "";
+  slot.updated_at = now;
+
+  state.ticketLifecycleLogs.unshift({
+    id: crypto.randomUUID(),
+    event_id: DEFAULT_EVENT.id,
+    ticket_id: slot.id,
+    ticket_code: slot.ticket_code,
+    previous_status: "CANCELLED",
+    new_status: "AVAILABLE",
+    actor_type: actor.role,
+    actor_id: actor.id,
+    actor_name: actor.name_bn,
+    reason: `TICKET_REACTIVATED: ${cleanReason}`,
+    metadata: {
+      action_type: "TICKET_REACTIVATED",
+      ticket_uuid: slot.id,
+      ticket_number: slot.ticket_code,
+      actor_user_id: actor.id,
+      actor_role: actor.role,
+      reason: cleanReason,
+      idempotency_key: cleanIdem || null,
+      previous_registration_id: prevRegId,
+      previous_participant_id: prevParticipantId,
+      previous_cancel_reason: prevCancelReason,
+      tracking_code: fam?.tracking_code ?? null,
+      related_payment_ids: relatedPayments.map((pm) => pm.id),
+    },
+    created_at: now,
+  });
+
+  appendAudit(
+    state,
+    { type: actor.role, id: actor.id, name: actor.name_bn },
+    "TICKET_REACTIVATED",
+    "ticket_inventory",
+    slot.id,
+    {
+      module: "TICKET",
+      ticket_uuid: slot.id,
+      ticket_number: slot.ticket_code,
+      ticket_code: slot.ticket_code,
+      previous_status: "CANCELLED",
+      new_status: "AVAILABLE",
+      action_type: "TICKET_REACTIVATED",
+      actor_user_id: actor.id,
+      actor_role: actor.role,
+      actor_name: actor.name_bn,
+      reason: cleanReason,
+      tracking_code: fam?.tracking_code ?? null,
+      previous_registration_id: prevRegId,
+      related_payment_ids: relatedPayments.map((pm) => pm.id),
+    }
+  );
+
+  dispatchMockNotification(state, {
+    event_type: "TICKET_REACTIVATED",
+    title_bn: `টিকিট পুনরায় সক্রিয় হয়েছে (${slot.ticket_code})`,
+    message_bn: `বাতিল থাকা টিকিট ${slot.ticket_code} পুনরায় AVAILABLE করা হয়েছে (${actor.name_bn} — ${cleanReason})।`,
+    related_ticket_code: slot.ticket_code,
+    related_registration_id: prevRegId,
+    related_payment_id: relatedPayments[0]?.id ?? null,
+    target_url: `/admin/inventory?ticket=${encodeURIComponent(slot.ticket_code)}`,
+    event_key: `reactivate:${slot.ticket_code}:${now}`,
+    audience: "BOTH",
+  });
+
+  saveState(state);
+  emitAdminRealtimePulse({
+    type: "INVENTORY_CHANGED",
+    ticket_code: slot.ticket_code,
+  });
+
+  return {
+    reactivated: true,
+    idempotent_replay: false,
+    ticket_uuid: slot.id,
+    ticket_number: slot.ticket_code,
+    ticket_code: slot.ticket_code,
+    previous_status: "CANCELLED",
+    new_status: "AVAILABLE",
+    tracking_code: fam?.tracking_code ?? null,
+    preserved_payment_count: relatedPayments.length,
+  };
+}
+
+export function cancelMockTicketSlot(
+  actor: AdminSessionUser,
+  rawTicketCode: string,
+  reason: string
+): {
+  cancelled: boolean;
+  ticket_uuid: string;
+  ticket_number: string;
+  ticket_code: string;
+  previous_status: TicketInventoryStatus;
+  new_status: TicketInventoryStatus;
+  tracking_code: string | null;
+  preserved_payment_count: number;
+} {
+  if (actor.role === "HISHAB") {
+    throw new MockStoreError(
+      "FORBIDDEN",
+      "হিসাব (Hishab) রোল থেকে কোনো টিকিট বাতিল করা কঠোরভাবে নিষিদ্ধ।",
+      403
+    );
+  }
+  if (!canCancelTicket(actor)) {
+    throw new MockStoreError(
+      "FORBIDDEN",
+      "টিকিট বাতিল করার অনুমতি আপনার নেই।",
+      403
+    );
+  }
+  const cleanReason = reason.trim();
+  if (cleanReason.length < 3) {
+    throw new MockStoreError(
+      "VALIDATION_ERROR",
+      "টিকিট বাতিলের কারণ কমপক্ষে ৩ অক্ষরে লিখুন।",
+      400
+    );
+  }
+
+  const cleanCode = normalizeTicketNumber(rawTicketCode);
+  if (!isValidTicketNumber(cleanCode)) {
+    throw new MockStoreError(
+      "VALIDATION_ERROR",
+      "সঠিক ৩ ডিজিটের টিকিট নম্বর (001–500) দিন।",
+      400
+    );
+  }
+
+  const state = loadState();
+  const slot = state.ticketInventory.find((t) => t.ticket_code === cleanCode);
+  if (!slot) {
+    throw new MockStoreError("NOT_FOUND", "টিকিটটি খুঁজে পাওয়া যায়নি।", 404);
+  }
+  if (slot.inventory_status === "CANCELLED") {
+    throw new MockStoreError(
+      "TICKET_ALREADY_CANCELLED",
+      "এই টিকিটটি ইতিমধ্যেই বাতিল (CANCELLED) অবস্থায় রয়েছে।",
+      409
+    );
+  }
+  if (slot.inventory_status === "AVAILABLE") {
+    throw new MockStoreError(
+      "TICKET_ALREADY_AVAILABLE",
+      "খালি (AVAILABLE) টিকিট বাতিল করার প্রয়োজন নেই।",
+      409
+    );
+  }
+
+  const prevStatus = slot.inventory_status;
+  const prevRegId = slot.registration_id;
+  const prevParticipantId = slot.participant_id;
+  const reg = prevRegId
+    ? state.registrations.find((r) => r.id === prevRegId)
+    : undefined;
+  const fam = reg
+    ? state.families.find((f) => f.id === reg.family_id)
+    : undefined;
+  const relatedPayments = prevRegId
+    ? state.payments.filter((pm) => pm.registration_id === prevRegId)
+    : [];
+  const now = new Date().toISOString();
+
+  if (prevParticipantId) {
+    const part = state.participants.find((p) => p.id === prevParticipantId);
+    if (part) {
+      part.legacy_ticket_serial = part.legacy_ticket_serial ?? part.ticket_serial;
+      part.ticket_code = null;
+    }
+    for (const t of state.tickets) {
+      if (t.participant_id === prevParticipantId) {
+        t.status = "REVOKED";
+        t.revoked_reason = `TICKET_CANCELLED: ${cleanReason}`;
+        t.revoked_at = now;
+      }
+    }
+    for (const q of state.qrTokens) {
+      if (q.participant_id === prevParticipantId) {
+        q.status = "REVOKED";
+        q.revoked_at = now;
+      }
+    }
+  }
+
+  slot.inventory_status = "CANCELLED";
+  slot.cancelled_at = now;
+  slot.cancel_reason = cleanReason;
+  slot.reserved_until = null;
+  slot.updated_at = now;
+
+  if (reg) {
+    const stillHoldsAny = state.ticketInventory.some(
+      (t) =>
+        t.registration_id === reg.id &&
+        (t.inventory_status === "RESERVED" || t.inventory_status === "SOLD")
+    );
+    if (!stillHoldsAny) {
+      reg.booking_status = "CANCELLED";
+      reg.registration_status = "REJECTED";
+      reg.void_reason = `TICKET_CANCELLED: ${cleanReason}`;
+    }
+  }
+
+  state.ticketLifecycleLogs.unshift({
+    id: crypto.randomUUID(),
+    event_id: DEFAULT_EVENT.id,
+    ticket_id: slot.id,
+    ticket_code: slot.ticket_code,
+    previous_status: prevStatus,
+    new_status: "CANCELLED",
+    actor_type: actor.role,
+    actor_id: actor.id,
+    actor_name: actor.name_bn,
+    reason: `TICKET_CANCELLED: ${cleanReason}`,
+    metadata: {
+      action_type: "TICKET_CANCELLED",
+      ticket_uuid: slot.id,
+      ticket_number: slot.ticket_code,
+      actor_user_id: actor.id,
+      actor_role: actor.role,
+      reason: cleanReason,
+      previous_registration_id: prevRegId,
+      previous_participant_id: prevParticipantId,
+      tracking_code: fam?.tracking_code ?? null,
+      related_payment_ids: relatedPayments.map((pm) => pm.id),
+    },
+    created_at: now,
+  });
+
+  appendAudit(
+    state,
+    { type: actor.role, id: actor.id, name: actor.name_bn },
+    "TICKET_CANCELLED",
+    "ticket_inventory",
+    slot.id,
+    {
+      module: "TICKET",
+      ticket_uuid: slot.id,
+      ticket_number: slot.ticket_code,
+      ticket_code: slot.ticket_code,
+      previous_status: prevStatus,
+      new_status: "CANCELLED",
+      action_type: "TICKET_CANCELLED",
+      actor_user_id: actor.id,
+      actor_role: actor.role,
+      actor_name: actor.name_bn,
+      reason: cleanReason,
+      tracking_code: fam?.tracking_code ?? null,
+      previous_registration_id: prevRegId,
+      related_payment_ids: relatedPayments.map((pm) => pm.id),
+    }
+  );
+
+  dispatchMockNotification(state, {
+    event_type: "TICKET_CANCELLED",
+    title_bn: `টিকিট বাতিল করা হয়েছে (${slot.ticket_code})`,
+    message_bn: `${slot.ticket_code} বাতিল (CANCELLED) করা হয়েছে (${actor.name_bn} — ${cleanReason})।`,
+    related_ticket_code: slot.ticket_code,
+    related_registration_id: prevRegId,
+    related_payment_id: relatedPayments[0]?.id ?? null,
+    target_url: `/admin/inventory?ticket=${encodeURIComponent(slot.ticket_code)}`,
+    event_key: `cancel:${slot.ticket_code}:${now}`,
+    audience: "BOTH",
+  });
+
+  saveState(state);
+  emitAdminRealtimePulse({
+    type: "INVENTORY_CHANGED",
+    ticket_code: slot.ticket_code,
+  });
+
+  return {
+    cancelled: true,
+    ticket_uuid: slot.id,
+    ticket_number: slot.ticket_code,
+    ticket_code: slot.ticket_code,
+    previous_status: prevStatus,
+    new_status: "CANCELLED",
+    tracking_code: fam?.tracking_code ?? null,
+    preserved_payment_count: relatedPayments.length,
+  };
+}
+
 export function listMockAdminNotifications(
   user: AdminSessionUser,
   limit = 40
@@ -10307,12 +10919,12 @@ function computeEffectivePermissionsForMock(
     return [...ALL_PERMISSIONS];
   }
   if (user.permission_mode === "CUSTOM") {
-    return sanitizePermissionList(user.permissions);
+    return sanitizePermissionList(user.permissions, user.role_code);
   }
   const tpl = state.rolePermissions?.[user.role_code];
   return tpl
-    ? sanitizePermissionList(tpl.permissions)
-    : [...DEFAULT_ROLE_PERMISSIONS[user.role_code]];
+    ? sanitizePermissionList(tpl.permissions, user.role_code)
+    : sanitizePermissionList([...DEFAULT_ROLE_PERMISSIONS[user.role_code]], user.role_code);
 }
 
 function toPublicMockUserRecord(
@@ -10445,7 +11057,7 @@ export function getMockRbacOverview(): {
       permissions:
         code === "SUPER_ADMIN"
           ? [...ALL_PERMISSIONS]
-          : sanitizePermissionList(rec.permissions),
+          : sanitizePermissionList(rec.permissions, code),
       updated_by_name: rec.updated_by_name,
       updated_at: rec.updated_at,
     };
@@ -10460,9 +11072,17 @@ export function updateMockRolePermissions(
   roleCode: Exclude<UserRole, "SUPER_ADMIN">,
   permissions: string[]
 ): RolePermissionTemplateRecord {
+  if (roleCode === "HISHAB" && findForbiddenHishabPermissions(permissions).length > 0) {
+    throw new MockStoreError(
+      "HISHAB_FORBIDDEN_PERMISSIONS",
+      "হিসাব (Hishab) রোলে টিকিট বাতিল, পুনঃসক্রিয়করণ, ইনভেন্টরি পরিবর্তন বা ইউজার-রোল ব্যবস্থাপনার অনুমতি দেওয়া যাবে না।",
+      403
+    );
+  }
+
   const state = loadState();
   const now = new Date().toISOString();
-  const sanitized = sanitizePermissionList(permissions);
+  const sanitized = sanitizePermissionList(permissions, roleCode);
   const previous = state.rolePermissions?.[roleCode]?.permissions ?? [];
 
   state.rolePermissions![roleCode] = {
@@ -10539,9 +11159,20 @@ export function createMockRbacUser(
   const now = new Date().toISOString();
   const mode: PermissionMode =
     input.role_code === "SUPER_ADMIN" ? "ROLE_DEFAULT" : input.permission_mode;
+  if (
+    input.role_code === "HISHAB" &&
+    mode === "CUSTOM" &&
+    findForbiddenHishabPermissions(input.permissions).length > 0
+  ) {
+    throw new MockStoreError(
+      "HISHAB_FORBIDDEN_PERMISSIONS",
+      "হিসাব (Hishab) অ্যাকাউন্টে টিকিট বাতিল, পুনঃসক্রিয়করণ, ইনভেন্টরি পরিবর্তন বা ইউজার-রোল ব্যবস্থাপনার অনুমতি দেওয়া যাবে না।",
+      403
+    );
+  }
   const perms =
     mode === "CUSTOM"
-      ? sanitizePermissionList(input.permissions)
+      ? sanitizePermissionList(input.permissions, input.role_code)
       : [...(state.rolePermissions?.[input.role_code]?.permissions || [])];
 
   const user: MockUserRecord = {
@@ -10620,6 +11251,16 @@ export function updateMockRbacUser(
         400
       );
     }
+    if (
+      (input.permission_mode && input.permission_mode !== user.permission_mode) ||
+      input.permissions !== undefined
+    ) {
+      throw new MockStoreError(
+        "SELF_PERMISSION_MODIFICATION_FORBIDDEN",
+        "নিজের অ্যাকাউন্টের পারমিশন নিজে পরিবর্তন করা অনুমোদিত নয়।",
+        403
+      );
+    }
   }
 
   const prevSnapshot = {
@@ -10671,6 +11312,25 @@ export function updateMockRbacUser(
     );
   }
 
+  const targetRole = input.role_code !== undefined ? input.role_code : user.role_code;
+  const targetMode =
+    targetRole === "SUPER_ADMIN"
+      ? "ROLE_DEFAULT"
+      : input.permission_mode !== undefined
+        ? input.permission_mode
+        : user.permission_mode;
+  if (
+    targetRole === "HISHAB" &&
+    targetMode === "CUSTOM" &&
+    input.permissions !== undefined &&
+    findForbiddenHishabPermissions(input.permissions).length > 0
+  ) {
+    throw new MockStoreError(
+      "HISHAB_FORBIDDEN_PERMISSIONS",
+      "হিসাব (Hishab) অ্যাকাউন্টে টিকিট বাতিল, পুনঃসক্রিয়করণ, ইনভেন্টরি পরিবর্তন বা ইউজার-রোল ব্যবস্থাপনার অনুমতি দেওয়া যাবে না।",
+      403
+    );
+  }
   if (input.full_name_bn !== undefined) {
     user.full_name_bn = input.full_name_bn.trim();
   }
@@ -10682,7 +11342,9 @@ export function updateMockRbacUser(
       user.role_code === "SUPER_ADMIN" ? "ROLE_DEFAULT" : input.permission_mode;
   }
   if (input.permissions !== undefined) {
-    user.permissions = sanitizePermissionList(input.permissions);
+    user.permissions = sanitizePermissionList(input.permissions, user.role_code);
+  } else if (user.role_code === "HISHAB") {
+    user.permissions = sanitizePermissionList(user.permissions, "HISHAB");
   }
   if (input.is_active !== undefined) {
     user.is_active = input.is_active;

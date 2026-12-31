@@ -6,6 +6,12 @@ import {
   normalizeTicketNumber,
 } from "@/lib/bengali";
 import {
+  canCancelTicket,
+  canReactivateTicket,
+  isSuperAdmin,
+} from "@/lib/auth/rbac";
+import {
+  cancelMockTicketSlot,
   findMockTicketByCodeAndPhone,
   generateMockBlankPaperBookTickets,
   getMockPublicDigitalTicketByToken,
@@ -15,6 +21,7 @@ import {
   listMockPrintHistory,
   listMockQrStickers,
   MockStoreError,
+  reactivateMockTicketSlot,
   recordMockPrintBatch,
   recordMockTicketReprint,
   regenerateMockParticipantQrToken,
@@ -879,6 +886,203 @@ export async function releaseTicketSlot(
   };
 }
 
+export async function reactivateTicketSlot(
+  actor: AdminSessionUser,
+  rawTicketCode: string,
+  reason: string,
+  idempotencyKey?: string
+) {
+  if (actor.role === "HISHAB") {
+    throw new MockStoreError(
+      "FORBIDDEN",
+      "হিসাব (Hishab) রোল থেকে বাতিল টিকিট পুনরায় সক্রিয় করা কঠোরভাবে নিষিদ্ধ।",
+      403
+    );
+  }
+  if (!isSuperAdmin(actor) && !canReactivateTicket(actor)) {
+    throw new MockStoreError(
+      "FORBIDDEN",
+      "বাতিল টিকিট পুনরায় সক্রিয় করার অনুমতি আপনার নেই।",
+      403
+    );
+  }
+
+  const supabase = getSupabaseServerClient();
+  if (!supabase) {
+    return reactivateMockTicketSlot(actor, rawTicketCode, reason, idempotencyKey);
+  }
+
+  const cleanCode = normalizeTicketNumber(rawTicketCode);
+  if (!isValidTicketNumber(cleanCode)) {
+    throw new MockStoreError(
+      "VALIDATION_ERROR",
+      "সঠিক ৩ ডিজিটের টিকিট নম্বর (001–500) দিন।",
+      400
+    );
+  }
+
+  const eventId = await getActiveEventIdFromSupabase(supabase);
+  const { data, error } = await supabase.rpc("admin_reactivate_ticket_slot", {
+    p_event_id: eventId,
+    p_ticket_code: cleanCode,
+    p_reason: reason.trim(),
+    p_actor_id: actor.id,
+    p_actor_role: actor.role,
+    p_actor_name: actor.name_bn,
+    p_idempotency_key: idempotencyKey?.trim() || null,
+  });
+
+  if (error) {
+    const msg = String(error.message || "");
+    if (msg.includes("HISHAB_FORBIDDEN_REACTIVATE") || msg.includes("FORBIDDEN_TICKET_REACTIVATE")) {
+      throw new MockStoreError(
+        "FORBIDDEN",
+        "বাতিল টিকিট পুনরায় সক্রিয় করার অনুমতি আপনার নেই।",
+        403
+      );
+    }
+    if (msg.includes("REACTIVATION_REASON_REQUIRED")) {
+      throw new MockStoreError(
+        "VALIDATION_ERROR",
+        "পুনরায় সক্রিয় করার সুনির্দিষ্ট কারণ (কমপক্ষে ৩ অক্ষর) লিখুন।",
+        400
+      );
+    }
+    if (msg.includes("TICKET_NOT_FOUND")) {
+      throw new MockStoreError("NOT_FOUND", "টিকিটটি খুঁজে পাওয়া যায়নি।", 404);
+    }
+    if (msg.includes("TICKET_ALREADY_AVAILABLE")) {
+      throw new MockStoreError(
+        "TICKET_ALREADY_AVAILABLE",
+        "এই টিকিটটি ইতিমধ্যেই সক্রিয় ও খালি (AVAILABLE) রয়েছে।",
+        409
+      );
+    }
+    if (msg.includes("TICKET_SOLD_CANNOT_REACTIVATE")) {
+      throw new MockStoreError(
+        "TICKET_SOLD_CANNOT_REACTIVATE",
+        "বিক্রিত (SOLD) টিকিট পুনরায় সক্রিয় করা যাবে না। কেবল CANCELLED টিকিটই সক্রিয় করা যায়।",
+        409
+      );
+    }
+    if (msg.includes("TICKET_NOT_CANCELLED")) {
+      throw new MockStoreError(
+        "TICKET_NOT_CANCELLED",
+        "টিকিটটি CANCELLED অবস্থায় নেই। কেবল CANCELLED টিকিটই পুনরায় সক্রিয় করা যাবে।",
+        409
+      );
+    }
+    if (msg.includes("PAYMENT_RECONCILIATION_REQUIRED")) {
+      throw new MockStoreError(
+        "PAYMENT_RECONCILIATION_REQUIRED",
+        "এই বাতিল টিকিটের সাথে যাচাইকৃত বা অপেক্ষমাণ পেমেন্ট/অর্থের ইতিহাস রয়েছে। পেমেন্ট সমন্বয় ছাড়া সরাসরি AVAILABLE করা যাবে না।",
+        409
+      );
+    }
+    if (msg.includes("ACTIVE_REGISTRATION_CONFLICT") || msg.includes("INVENTORY_SLOT_CONFLICT")) {
+      throw new MockStoreError(
+        "ACTIVE_REGISTRATION_CONFLICT",
+        "এই টিকিটের সাথে সক্রিয় নিবন্ধন বা ইনভেন্টরি কনফ্লিক্ট রয়েছে।",
+        409
+      );
+    }
+    throw error;
+  }
+
+  return data as {
+    reactivated: boolean;
+    idempotent_replay: boolean;
+    ticket_uuid: string;
+    ticket_number: string;
+    ticket_code: string;
+    previous_status: string;
+    new_status: string;
+    tracking_code: string | null;
+    preserved_payment_count: number;
+  };
+}
+
+export async function cancelTicketSlot(
+  actor: AdminSessionUser,
+  rawTicketCode: string,
+  reason: string
+) {
+  if (actor.role === "HISHAB") {
+    throw new MockStoreError(
+      "FORBIDDEN",
+      "হিসাব (Hishab) রোল থেকে কোনো টিকিট বাতিল করা কঠোরভাবে নিষিদ্ধ।",
+      403
+    );
+  }
+  if (!isSuperAdmin(actor) && !canCancelTicket(actor)) {
+    throw new MockStoreError(
+      "FORBIDDEN",
+      "টিকিট বাতিল করার অনুমতি আপনার নেই।",
+      403
+    );
+  }
+
+  const supabase = getSupabaseServerClient();
+  if (!supabase) {
+    return cancelMockTicketSlot(actor, rawTicketCode, reason);
+  }
+
+  const cleanCode = normalizeTicketNumber(rawTicketCode);
+  if (!isValidTicketNumber(cleanCode)) {
+    throw new MockStoreError(
+      "VALIDATION_ERROR",
+      "সঠিক ৩ ডিজিটের টিকিট নম্বর (001–500) দিন।",
+      400
+    );
+  }
+
+  const eventId = await getActiveEventIdFromSupabase(supabase);
+  const { data, error } = await supabase.rpc("admin_cancel_ticket_slot", {
+    p_event_id: eventId,
+    p_ticket_code: cleanCode,
+    p_reason: reason.trim(),
+    p_actor_id: actor.id,
+    p_actor_role: actor.role,
+    p_actor_name: actor.name_bn,
+  });
+
+  if (error) {
+    const msg = String(error.message || "");
+    if (msg.includes("HISHAB_FORBIDDEN_CANCEL") || msg.includes("FORBIDDEN_TICKET_CANCEL")) {
+      throw new MockStoreError("FORBIDDEN", "টিকিট বাতিল করার অনুমতি আপনার নেই।", 403);
+    }
+    if (msg.includes("TICKET_NOT_FOUND")) {
+      throw new MockStoreError("NOT_FOUND", "টিকিটটি খুঁজে পাওয়া যায়নি।", 404);
+    }
+    if (msg.includes("TICKET_ALREADY_CANCELLED")) {
+      throw new MockStoreError(
+        "TICKET_ALREADY_CANCELLED",
+        "এই টিকিটটি ইতিমধ্যেই বাতিল (CANCELLED) অবস্থায় রয়েছে।",
+        409
+      );
+    }
+    if (msg.includes("TICKET_ALREADY_AVAILABLE")) {
+      throw new MockStoreError(
+        "TICKET_ALREADY_AVAILABLE",
+        "খালি (AVAILABLE) টিকিট বাতিল করার প্রয়োজন নেই।",
+        409
+      );
+    }
+    throw error;
+  }
+
+  return data as {
+    cancelled: boolean;
+    ticket_uuid: string;
+    ticket_number: string;
+    ticket_code: string;
+    previous_status: string;
+    new_status: string;
+    tracking_code: string | null;
+    preserved_payment_count: number;
+  };
+}
+
 export async function sweepExpiredReservations(actor: AdminSessionUser) {
   const supabase = getSupabaseServerClient();
   if (!supabase) {
@@ -1314,6 +1518,21 @@ export async function revokeParticipantTicket(
   participantId: string,
   reason: string
 ): Promise<void> {
+  if (actor.role === "HISHAB") {
+    throw new MockStoreError(
+      "FORBIDDEN",
+      "হিসাব (Hishab) রোল থেকে টিকিট বাতিল করা কঠোরভাবে নিষিদ্ধ।",
+      403
+    );
+  }
+  if (!isSuperAdmin(actor) && !canCancelTicket(actor)) {
+    throw new MockStoreError(
+      "FORBIDDEN",
+      "টিকিট বাতিল করার অনুমতি আপনার নেই।",
+      403
+    );
+  }
+
   const supabase = getSupabaseServerClient();
   if (!supabase) {
     revokeMockParticipantTicket(actor, participantId, reason);

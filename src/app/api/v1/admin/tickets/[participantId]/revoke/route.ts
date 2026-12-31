@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { canCancelTicket } from "@/lib/auth/rbac";
 import { requireAdminApiAccess } from "@/lib/auth/session";
 import { revokeParticipantTicket } from "@/lib/services/ticket-service";
 import { handleAdminApiError } from "@/lib/services/admin-service";
@@ -9,9 +10,22 @@ export async function POST(
   context: { params: Promise<{ participantId: string }> }
 ) {
   const { user, errorResponse } = await requireAdminApiAccess({
-    requireSuperAdmin: true,
+    anyPermission: ["TICKET_CANCEL"],
   });
   if (errorResponse) return errorResponse;
+
+  if (user.role === "HISHAB" || !canCancelTicket(user)) {
+    return NextResponse.json(
+      {
+        error: "FORBIDDEN",
+        message_bn:
+          user.role === "HISHAB"
+            ? "হিসাব (Hishab) রোল থেকে কোনো টিকিট বাতিল করা অনুমোদিত নয়।"
+            : "টিকিট বাতিল করার অনুমতি আপনার নেই।",
+      },
+      { status: 403 }
+    );
+  }
 
   try {
     const { participantId } = await context.params;

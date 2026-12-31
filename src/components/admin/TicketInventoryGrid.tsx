@@ -135,12 +135,16 @@ export function TicketInventoryGrid({
   canScanSell,
   canViewFinance,
   isSuperAdmin = false,
+  canReactivate = false,
+  canCancel = false,
   initialSelectedTicketCode = "",
 }: {
   initialData: InventoryGridOverview;
   canScanSell: boolean;
   canViewFinance: boolean;
   isSuperAdmin?: boolean;
+  canReactivate?: boolean;
+  canCancel?: boolean;
   initialSelectedTicketCode?: string;
 }) {
   const router = useRouter();
@@ -164,6 +168,17 @@ export function TicketInventoryGrid({
   const [releaseBusy, setReleaseBusy] = useState(false);
   const [releaseError, setReleaseError] = useState<string | null>(null);
   const [releaseBanner, setReleaseBanner] = useState<string | null>(null);
+
+  const [reactivateOpen, setReactivateOpen] = useState(false);
+  const [reactivateReason, setReactivateReason] = useState("");
+  const [reactivateBusy, setReactivateBusy] = useState(false);
+  const [reactivateError, setReactivateError] = useState<string | null>(null);
+  const [reactivateIdemKey, setReactivateIdemKey] = useState<string>("");
+
+  const [cancelOpen, setCancelOpen] = useState(false);
+  const [cancelReason, setCancelReason] = useState("");
+  const [cancelBusy, setCancelBusy] = useState(false);
+  const [cancelError, setCancelError] = useState<string | null>(null);
 
   const fetchInventory = useCallback(async () => {
     setRefreshing(true);
@@ -192,6 +207,13 @@ export function TicketInventoryGrid({
     setReleaseOpen(false);
     setReleaseReason("");
     setReleaseError(null);
+    setReactivateOpen(false);
+    setReactivateReason("");
+    setReactivateError(null);
+    setReactivateIdemKey("");
+    setCancelOpen(false);
+    setCancelReason("");
+    setCancelError(null);
     setDetailLoading(true);
     try {
       const res = await fetch(
@@ -246,6 +268,96 @@ export function TicketInventoryGrid({
       setReleaseError("নেটওয়ার্ক ত্রুটি হয়েছে। আবার চেষ্টা করুন।");
     } finally {
       setReleaseBusy(false);
+    }
+  }
+
+  async function handleConfirmReactivate(e: React.FormEvent) {
+    e.preventDefault();
+    if (!selectedCode || reactivateBusy) return;
+    const cleanReason = reactivateReason.trim();
+    if (cleanReason.length < 3) {
+      setReactivateError("পুনঃসক্রিয় করার কারণ কমপক্ষে ৩ অক্ষরের হতে হবে।");
+      return;
+    }
+
+    const idemKey =
+      reactivateIdemKey ||
+      (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+        ? crypto.randomUUID()
+        : `reactivate-${selectedCode}-${Date.now()}`);
+    if (!reactivateIdemKey) setReactivateIdemKey(idemKey);
+
+    setReactivateBusy(true);
+    setReactivateError(null);
+    try {
+      const res = await fetch(
+        `/api/v1/admin/tickets/inventory/${encodeURIComponent(selectedCode)}/reactivate`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "x-idempotency-key": idemKey,
+          },
+          body: JSON.stringify({
+            reason: cleanReason,
+            idempotency_key: idemKey,
+          }),
+        }
+      );
+      const json = await res.json().catch(() => null);
+      if (!res.ok) {
+        setReactivateError(json?.message_bn || "টিকিট পুনরায় সক্রিয় করা যায়নি।");
+        return;
+      }
+      setReleaseBanner(
+        `টিকিট ${selectedCode} সফলভাবে পুনরায় সক্রিয় (AVAILABLE) হয়েছে।${
+          json?.idempotent_replay ? " (পুনরাবৃত্ত অনুরোধ নিরাপদভাবে সমন্বয় হয়েছে)" : ""
+        }`
+      );
+      setReactivateOpen(false);
+      setReactivateReason("");
+      setReactivateIdemKey("");
+      await Promise.all([fetchInventory(), loadSlotDetail(selectedCode)]);
+    } catch {
+      setReactivateError("নেটওয়ার্ক ত্রুটি হয়েছে। আবার চেষ্টা করুন।");
+    } finally {
+      setReactivateBusy(false);
+    }
+  }
+
+  async function handleConfirmCancel(e: React.FormEvent) {
+    e.preventDefault();
+    if (!selectedCode || cancelBusy) return;
+    const cleanReason = cancelReason.trim();
+    if (cleanReason.length < 3) {
+      setCancelError("টিকিট বাতিলের কারণ কমপক্ষে ৩ অক্ষরের হতে হবে।");
+      return;
+    }
+
+    setCancelBusy(true);
+    setCancelError(null);
+    try {
+      const res = await fetch(
+        `/api/v1/admin/tickets/inventory/${encodeURIComponent(selectedCode)}/cancel`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ reason: cleanReason }),
+        }
+      );
+      const json = await res.json().catch(() => null);
+      if (!res.ok) {
+        setCancelError(json?.message_bn || "টিকিট বাতিল করা যায়নি।");
+        return;
+      }
+      setReleaseBanner(`টিকিট ${selectedCode} বাতিল (CANCELLED) করা হয়েছে।`);
+      setCancelOpen(false);
+      setCancelReason("");
+      await Promise.all([fetchInventory(), loadSlotDetail(selectedCode)]);
+    } catch {
+      setCancelError("নেটওয়ার্ক ত্রুটি হয়েছে। আবার চেষ্টা করুন।");
+    } finally {
+      setCancelBusy(false);
     }
   }
 
@@ -765,6 +877,179 @@ export function TicketInventoryGrid({
                               onClick={() => {
                                 setReleaseOpen(false);
                                 setReleaseError(null);
+                              }}
+                              className="min-h-[42px] rounded-xl border border-slate-300 bg-white px-4 text-xs font-bold text-slate-700"
+                            >
+                              বাতিল
+                            </button>
+                          </div>
+                        </form>
+                      )}
+                    </div>
+                  )}
+
+                {canCancel &&
+                  (slotDetail.slot.inventory_status === "RESERVED" ||
+                    slotDetail.slot.inventory_status === "SOLD") && (
+                    <div className="rounded-xl border border-slate-300 bg-slate-50/70 p-3 space-y-2.5">
+                      {!cancelOpen ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setCancelOpen(true);
+                            setCancelError(null);
+                          }}
+                          className="flex min-h-[42px] w-full items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-4 text-xs font-bold text-slate-800 hover:bg-slate-100"
+                        >
+                          <Slash className="h-4 w-4 text-red-700" />
+                          <span>Cancel Ticket (টিকিট বাতিল করে CANCELLED করুন)</span>
+                        </button>
+                      ) : (
+                        <form onSubmit={handleConfirmCancel} className="space-y-2.5">
+                          <p className="text-xs font-bold text-slate-900">
+                            টিকিট বাতিল নিশ্চিতকরণ ({slotDetail.slot.ticket_code})
+                          </p>
+                          <textarea
+                            rows={2}
+                            required
+                            minLength={3}
+                            value={cancelReason}
+                            onChange={(e) => setCancelReason(e.target.value)}
+                            placeholder="বাতিলের সুনির্দিষ্ট কারণ লিখুন (কমপক্ষে ৩ অক্ষর)"
+                            className="w-full rounded-xl border border-slate-300 bg-white p-2.5 text-xs"
+                          />
+                          {cancelError && (
+                            <p className="text-xs font-bold text-red-700">
+                              {cancelError}
+                            </p>
+                          )}
+                          <div className="flex gap-2">
+                            <button
+                              type="submit"
+                              disabled={cancelBusy}
+                              className="inline-flex min-h-[40px] flex-1 items-center justify-center gap-1.5 rounded-xl bg-slate-800 px-4 text-xs font-bold text-white hover:bg-slate-900 disabled:opacity-60"
+                            >
+                              {cancelBusy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                              <span>বাতিল নিশ্চিত করুন</span>
+                            </button>
+                            <button
+                              type="button"
+                              disabled={cancelBusy}
+                              onClick={() => {
+                                setCancelOpen(false);
+                                setCancelError(null);
+                              }}
+                              className="min-h-[40px] rounded-xl border border-slate-300 bg-white px-4 text-xs font-bold text-slate-700"
+                            >
+                              ফিরুন
+                            </button>
+                          </div>
+                        </form>
+                      )}
+                    </div>
+                  )}
+
+                {canReactivate &&
+                  slotDetail.slot.inventory_status === "CANCELLED" && (
+                    <div
+                      data-testid="reactivate-ticket-section"
+                      className="rounded-xl border border-emerald-300 bg-emerald-50/50 p-3 space-y-2.5"
+                    >
+                      {!reactivateOpen ? (
+                        <button
+                          type="button"
+                          data-testid="open-reactivate-modal-btn"
+                          onClick={() => {
+                            setReactivateOpen(true);
+                            setReactivateError(null);
+                            setReactivateIdemKey(
+                              typeof crypto !== "undefined" &&
+                                typeof crypto.randomUUID === "function"
+                                ? crypto.randomUUID()
+                                : `reactivate-${selectedCode}-${Date.now()}`
+                            );
+                          }}
+                          className="flex min-h-[46px] w-full items-center justify-center gap-2 rounded-xl bg-[#286B50] px-4 text-xs font-bold text-white shadow hover:bg-[#1E533E]"
+                        >
+                          <RotateCcw className="h-4 w-4" />
+                          <span>Reactivate Ticket (বাতিল টিকিট পুনরায় সক্রিয় করুন)</span>
+                        </button>
+                      ) : (
+                        <form onSubmit={handleConfirmReactivate} className="space-y-2.5">
+                          <p className="text-xs font-bold text-[#286B50]">
+                            বাতিল টিকিট পুনঃসক্রিয়করণ নিশ্চিতকরণ
+                          </p>
+                          <div className="rounded-lg bg-white p-2.5 text-[11px] text-slate-700 border border-emerald-200 space-y-0.5">
+                            <p>
+                              <strong>Ticket Number:</strong> {slotDetail.slot.ticket_code}
+                            </p>
+                            <p>
+                              <strong>Ticket UUID:</strong>{" "}
+                              <span className="font-mono">{slotDetail.slot.id}</span>
+                            </p>
+                            <p>
+                              <strong>বর্তমান অবস্থা:</strong> {slotDetail.slot.inventory_status}
+                            </p>
+                            <p>
+                              <strong>পূর্বের বুকিং / ট্র্যাকিং কোড:</strong>{" "}
+                              {slotDetail.slot.tracking_code || "নেই"}
+                            </p>
+                            {slotDetail.slot.cancel_reason && (
+                              <p>
+                                <strong>পূর্বের বাতিলের কারণ:</strong>{" "}
+                                {slotDetail.slot.cancel_reason}
+                              </p>
+                            )}
+                            {slotDetail.payments.length > 0 && (
+                              <p className="font-bold text-amber-800">
+                                সতর্কতা: এই বুকিংয়ের সাথে {toBengaliDigits(slotDetail.payments.length)}টি পেমেন্ট রেকর্ড যুক্ত রয়েছে ({slotDetail.payments.map((p) => p.status).join(", ")})।
+                              </p>
+                            )}
+                          </div>
+                          <p className="text-[11px] text-slate-600">
+                            একই UUID ও পূর্বনির্ধারিত QR পরিচয় অক্ষত রেখে টিকিটটি পুনরায় AVAILABLE করা হবে। পূর্বের বাতিল ও পেমেন্ট ইতিহাস মুছে ফেলা হবে না।
+                          </p>
+                          <div>
+                            <label className="mb-1 block text-xs font-bold text-slate-800">
+                              পুনরায় সক্রিয় করার কারণ (বাধ্যতামূলক) *
+                            </label>
+                            <textarea
+                              rows={2}
+                              required
+                              minLength={3}
+                              data-testid="reactivate-reason-input"
+                              value={reactivateReason}
+                              onChange={(e) => setReactivateReason(e.target.value)}
+                              placeholder="যেমন: ভুলবশত বাতিল হয়েছিল / পুনরায় বিক্রির জন্য সক্রিয় করা হলো"
+                              className="w-full rounded-xl border border-emerald-300 bg-white p-2.5 text-xs"
+                            />
+                          </div>
+                          {reactivateError && (
+                            <p
+                              data-testid="reactivate-error-msg"
+                              className="text-xs font-bold text-red-700"
+                            >
+                              {reactivateError}
+                            </p>
+                          )}
+                          <div className="flex flex-wrap gap-2">
+                            <button
+                              type="submit"
+                              disabled={reactivateBusy}
+                              data-testid="confirm-reactivate-btn"
+                              className="inline-flex min-h-[42px] flex-1 items-center justify-center gap-1.5 rounded-xl bg-[#286B50] px-4 text-xs font-bold text-white hover:bg-[#1E533E] disabled:opacity-60"
+                            >
+                              {reactivateBusy && (
+                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                              )}
+                              <span>সক্রিয় করা নিশ্চিত করুন</span>
+                            </button>
+                            <button
+                              type="button"
+                              disabled={reactivateBusy}
+                              onClick={() => {
+                                setReactivateOpen(false);
+                                setReactivateError(null);
                               }}
                               className="min-h-[42px] rounded-xl border border-slate-300 bg-white px-4 text-xs font-bold text-slate-700"
                             >
