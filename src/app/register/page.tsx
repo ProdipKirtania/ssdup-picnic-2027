@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { ArrowLeft, CalendarDays, MapPin, Ticket } from "lucide-react";
+import { ArrowLeft, BookOpen, CalendarDays, MapPin, Ticket } from "lucide-react";
 import { RegistrationForm } from "@/components/RegistrationForm";
 import { SiteFooter } from "@/components/SiteFooter";
 import { SiteHeader } from "@/components/SiteHeader";
@@ -55,12 +55,24 @@ export default async function RegisterPage() {
             </span>
           </div>
 
-          <div className="mt-3 inline-flex items-center gap-1.5 rounded-full bg-[#DFF0E3] px-3 py-1 text-xs font-bold text-[#286B50]">
-            <Ticket className="h-3.5 w-3.5" />
-            <span>
-              অবশিষ্ট টিকিট: {toBengaliDigits(stats.remaining_online_serials)} / ৫০০ টি
-              (001–500)
-            </span>
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            <div className="inline-flex items-center gap-1.5 rounded-full bg-[#DFF0E3] px-3 py-1 text-xs font-bold text-[#286B50]">
+              <Ticket className="h-3.5 w-3.5" />
+              <span>
+                অবশিষ্ট টিকিট: {toBengaliDigits(stats.remaining_online_serials)} / ৫০০ টি
+                (001–500)
+              </span>
+            </div>
+
+            <Link
+              href="/guide"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 rounded-full border border-[#286B50]/25 bg-[#FFF8E9] px-3 py-1 text-xs font-bold text-[#286B50] transition hover:bg-[#DFF0E3]/70"
+            >
+              <BookOpen className="h-3.5 w-3.5 text-[#B27B12]" />
+              <span>কীভাবে নিবন্ধন করবেন? ছবি-সহ নিয়ম দেখুন →</span>
+            </Link>
           </div>
         </div>
 

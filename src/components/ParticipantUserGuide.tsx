@@ -221,22 +221,33 @@ export function ParticipantUserGuide() {
           </p>
         </div>
 
-        <button
-          type="button"
-          aria-expanded={expanded}
-          aria-controls="user-guide-detailed-panel"
-          onClick={() => setExpanded((prev) => !prev)}
-          className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 self-start rounded-xl border border-[#286B50] bg-[#286B50] px-4 text-xs font-bold text-white transition hover:bg-[#1E533E] sm:self-center sm:text-sm"
-        >
-          <span>
-            {expanded ? "সংক্ষিপ্ত করুন" : "বিস্তারিত নির্দেশিকা দেখুন"}
-          </span>
-          {expanded ? (
-            <ChevronUp className="h-4 w-4 text-[#F5C65D]" />
-          ) : (
-            <ChevronDown className="h-4 w-4 text-[#F5C65D]" />
-          )}
-        </button>
+        <div className="flex flex-wrap items-center gap-2 self-start sm:self-center">
+          <Link
+            href="/guide"
+            className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 rounded-xl bg-[#F5C65D] px-4 text-xs font-bold text-[#1B4936] shadow-xs transition hover:bg-[#F7D179] sm:text-sm"
+          >
+            <BookOpen className="h-4 w-4 shrink-0" />
+            <span>ছবি-সহ নিবন্ধন নিয়ম</span>
+            <ArrowRight className="h-3.5 w-3.5 shrink-0" />
+          </Link>
+
+          <button
+            type="button"
+            aria-expanded={expanded}
+            aria-controls="user-guide-detailed-panel"
+            onClick={() => setExpanded((prev) => !prev)}
+            className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 rounded-xl border border-[#286B50] bg-[#286B50] px-4 text-xs font-bold text-white transition hover:bg-[#1E533E] sm:text-sm"
+          >
+            <span>
+              {expanded ? "সংক্ষিপ্ত করুন" : "বিস্তারিত নির্দেশিকা দেখুন"}
+            </span>
+            {expanded ? (
+              <ChevronUp className="h-4 w-4 text-[#F5C65D]" />
+            ) : (
+              <ChevronDown className="h-4 w-4 text-[#F5C65D]" />
+            )}
+          </button>
+        </div>
       </div>
 
       {/* Compact Initial Overview (3 Groups, All 12 Topics Directly Navigable) */}

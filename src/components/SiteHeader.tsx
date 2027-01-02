@@ -6,7 +6,7 @@ interface SiteHeaderProps {
   logoSrc: string;
   organizerName: string;
   eventTitle: string;
-  activePath?: "/" | "/register" | "/my-ticket";
+  activePath?: "/" | "/register" | "/my-ticket" | "/guide";
 }
 
 export function SiteHeader({
