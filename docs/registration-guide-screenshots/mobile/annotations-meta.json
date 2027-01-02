@@ -1,0 +1,400 @@
+{
+  "m01-homepage-mobile.png": {
+    "dpr": 2,
+    "boxes": [
+      {
+        "label": "নিবন্ধন শুরু করুন",
+        "num": 1,
+        "color": "green",
+        "x": 16,
+        "y": 851,
+        "w": 358,
+        "h": 157
+      },
+      {
+        "label": "টিকিট যাচাই করুন",
+        "num": 2,
+        "color": "yellow",
+        "x": 16,
+        "y": 680,
+        "w": 358,
+        "h": 157
+      },
+      {
+        "label": "লগইন করুন",
+        "num": 3,
+        "color": "blue",
+        "x": 16,
+        "y": 1022,
+        "w": 358,
+        "h": 157
+      }
+    ]
+  },
+  "m02-type-individual-mobile.png": {
+    "dpr": 2,
+    "boxes": [
+      {
+        "label": "ব্যক্তিগত নিবন্ধন",
+        "num": 1,
+        "color": "green",
+        "x": 37,
+        "y": 489,
+        "w": 316,
+        "h": 130
+      },
+      {
+        "label": "পরবর্তী ধাপ",
+        "num": 2,
+        "color": "green",
+        "x": 37,
+        "y": 903,
+        "w": 316,
+        "h": 48
+      }
+    ]
+  },
+  "m04-address-contact-mobile.png": {
+    "dpr": 2,
+    "boxes": [
+      {
+        "label": "আবাসিক অবস্থান",
+        "num": 1,
+        "color": "green",
+        "x": 37,
+        "y": 521,
+        "w": 316,
+        "h": 61
+      },
+      {
+        "label": "বিল্ডিং নির্বাচন",
+        "num": 2,
+        "color": "green",
+        "x": 52,
+        "y": 713,
+        "w": 286,
+        "h": 48
+      },
+      {
+        "label": "মোবাইল নম্বর",
+        "num": 3,
+        "color": "green",
+        "x": 37,
+        "y": 822,
+        "w": 316,
+        "h": 48
+      },
+      {
+        "label": "ঠিকানা",
+        "num": 4,
+        "color": "green",
+        "x": 37,
+        "y": 916,
+        "w": 316,
+        "h": 70
+      },
+      {
+        "label": "পরবর্তী ধাপ",
+        "num": 5,
+        "color": "green",
+        "x": 37,
+        "y": 1017,
+        "w": 316,
+        "h": 48
+      }
+    ]
+  },
+  "m05-participant-single-mobile.png": {
+    "dpr": 2,
+    "boxes": [
+      {
+        "label": "মোট ফি ব্যানার",
+        "num": 1,
+        "color": "yellow",
+        "x": 16,
+        "y": 388,
+        "w": 358,
+        "h": 82
+      },
+      {
+        "label": "পূর্ণ নাম",
+        "num": 2,
+        "color": "green",
+        "x": 34,
+        "y": 599,
+        "w": 322,
+        "h": 48
+      },
+      {
+        "label": "বয়স (অটো ফি)",
+        "num": 3,
+        "color": "green",
+        "x": 49,
+        "y": 704,
+        "w": 292,
+        "h": 48
+      },
+      {
+        "label": "খাবারের পছন্দ",
+        "num": 4,
+        "color": "green",
+        "x": 34,
+        "y": 936,
+        "w": 156,
+        "h": 46
+      }
+    ]
+  },
+  "m03-type-family-mobile.png": {
+    "dpr": 2,
+    "boxes": [
+      {
+        "label": "পারিবারিক নিবন্ধন",
+        "num": 1,
+        "color": "green",
+        "x": 37,
+        "y": 631,
+        "w": 316,
+        "h": 146
+      },
+      {
+        "label": "পরবর্তী ধাপ",
+        "num": 2,
+        "color": "green",
+        "x": 37,
+        "y": 903,
+        "w": 316,
+        "h": 48
+      }
+    ]
+  },
+  "m06-family-members-mobile.png": {
+    "dpr": 2,
+    "boxes": [
+      {
+        "label": "মোট ফি (৩ জন: ৳২,৫০০)",
+        "num": 1,
+        "color": "yellow",
+        "x": 16,
+        "y": 388,
+        "w": 358,
+        "h": 82
+      },
+      {
+        "label": "সদস্য ১ কার্ড (সম্পাদনা)",
+        "num": 2,
+        "color": "green",
+        "x": 16,
+        "y": 486,
+        "w": 358,
+        "h": 125
+      },
+      {
+        "label": "সদস্য যোগ বাটন",
+        "num": 3,
+        "color": "green",
+        "x": 16,
+        "y": 2077,
+        "w": 358,
+        "h": 50
+      },
+      {
+        "label": "পরবর্তী ধাপ",
+        "num": 4,
+        "color": "green",
+        "x": 16,
+        "y": 2151,
+        "w": 358,
+        "h": 48
+      }
+    ]
+  },
+  "m07-review-summary-mobile.png": {
+    "dpr": 2,
+    "boxes": [
+      {
+        "label": "তথ্য পর্যালোচনা",
+        "num": 1,
+        "color": "green",
+        "x": 37,
+        "y": 32,
+        "w": 316,
+        "h": 28
+      },
+      {
+        "label": "মোট নিবন্ধন ফি",
+        "num": 2,
+        "color": "yellow",
+        "x": 52,
+        "y": 682,
+        "w": 286,
+        "h": 41
+      }
+    ]
+  },
+  "m08-bkash-payment-mobile.png": {
+    "dpr": 2,
+    "boxes": [
+      {
+        "label": "নম্বর কপি করুন",
+        "num": 1,
+        "color": "yellow",
+        "x": 54,
+        "y": 310,
+        "w": 130,
+        "h": 42
+      },
+      {
+        "label": "প্রেরকের মোবাইল নম্বর",
+        "num": 2,
+        "color": "green",
+        "x": 37,
+        "y": 494,
+        "w": 316,
+        "h": 48
+      },
+      {
+        "label": "TrxID",
+        "num": 3,
+        "color": "green",
+        "x": 37,
+        "y": 582,
+        "w": 316,
+        "h": 48
+      },
+      {
+        "label": "নিশ্চিত করে জমা দিন",
+        "num": 4,
+        "color": "green",
+        "x": 37,
+        "y": 974,
+        "w": 316,
+        "h": 50
+      }
+    ]
+  },
+  "m09-pay-later-mobile.png": {
+    "dpr": 2,
+    "boxes": [
+      {
+        "label": "পরে পরিশোধ (৪৮ ঘণ্টা)",
+        "num": 1,
+        "color": "yellow",
+        "x": 37,
+        "y": 135,
+        "w": 154,
+        "h": 50
+      },
+      {
+        "label": "নিশ্চিত করে জমা দিন",
+        "num": 2,
+        "color": "green",
+        "x": 37,
+        "y": 333,
+        "w": 316,
+        "h": 50
+      }
+    ]
+  },
+  "m10-confirmation-pending-mobile.png": {
+    "dpr": 2,
+    "boxes": [
+      {
+        "label": "যাচাই অপেক্ষমাণ",
+        "num": 1,
+        "color": "yellow",
+        "x": 37,
+        "y": 785,
+        "w": 316,
+        "h": 56
+      },
+      {
+        "label": "রেজিস্ট্রেশন রেফারেন্স",
+        "num": 2,
+        "color": "yellow",
+        "x": 37,
+        "y": 995,
+        "w": 316,
+        "h": 114
+      }
+    ]
+  },
+  "m11-confirmation-confirmed-mobile.png": {
+    "dpr": 2,
+    "boxes": [
+      {
+        "label": "সফল নিশ্চিতকরণ",
+        "num": 1,
+        "color": "green",
+        "x": 44,
+        "y": 884,
+        "w": 302,
+        "h": 28
+      },
+      {
+        "label": "Ticket ID ব্যাজ",
+        "num": 2,
+        "color": "yellow",
+        "x": 55,
+        "y": 994,
+        "w": 280,
+        "h": 16
+      }
+    ]
+  },
+  "m13-ticket-check-mobile.png": {
+    "dpr": 2,
+    "boxes": [
+      {
+        "label": "৩-ডিজিট Ticket ID",
+        "num": 1,
+        "color": "green",
+        "x": 37,
+        "y": 303,
+        "w": 316,
+        "h": 46
+      },
+      {
+        "label": "মোবাইল নম্বর",
+        "num": 2,
+        "color": "green",
+        "x": 37,
+        "y": 391,
+        "w": 316,
+        "h": 46
+      },
+      {
+        "label": "Search Ticket",
+        "num": 3,
+        "color": "green",
+        "x": 37,
+        "y": 489,
+        "w": 316,
+        "h": 48
+      },
+      {
+        "label": "QR Code স্ক্যান",
+        "num": 4,
+        "color": "yellow",
+        "x": 37,
+        "y": 720,
+        "w": 316,
+        "h": 52
+      }
+    ]
+  },
+  "m14-ticket-check-result-mobile.png": {
+    "dpr": 2,
+    "boxes": [
+      {
+        "label": "বিক্রিত / নিশ্চিতকৃত (SOLD)",
+        "num": 1,
+        "color": "green",
+        "x": 33,
+        "y": 1017,
+        "w": 288,
+        "h": 26
+      }
+    ]
+  }
+}
