@@ -1788,6 +1788,8 @@ function revokeTicketsForRegistration(
   for (const q of state.qrTokens) {
     if (participantIds.has(q.participant_id)) {
       q.status = "REVOKED";
+      q.token_hash = `RETIRED:${q.id}`;
+      q.token = "";
       q.revoked_at = now;
     }
   }
@@ -10237,6 +10239,8 @@ export function cancelMockTicketSlot(
     for (const q of state.qrTokens) {
       if (q.participant_id === prevParticipantId) {
         q.status = "REVOKED";
+        q.token_hash = `RETIRED:${q.id}`;
+        q.token = "";
         q.revoked_at = now;
       }
     }

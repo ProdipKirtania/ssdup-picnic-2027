@@ -655,6 +655,22 @@ export async function sbRegisterCommitteeFamily(
     });
     if (list[0]) return list[0];
   }
+  if (!rpcErr && rpcRes?.idempotent_replay && rpcRes?.registration_id) {
+    const { data: existingReg } = await supabase
+      .from("registrations")
+      .select("families!inner(tracking_code)")
+      .eq("id", String(rpcRes.registration_id))
+      .maybeSingle();
+    const tCode = (existingReg?.families as unknown as { tracking_code?: string } | null)
+      ?.tracking_code;
+    if (tCode) {
+      const list = await sbListAdminRegistrations(supabase, {
+        query: tCode,
+        includeFinance: true,
+      });
+      if (list[0]) return list[0];
+    }
+  }
   if (rpcErr) {
     const msg = extractErrorMessage(rpcErr);
     if (msg.includes("DUPLICATE_TRX_ID")) {
@@ -683,6 +699,30 @@ export async function sbRegisterCommitteeFamily(
         "PAYMENT_METHOD_INACTIVE",
         "নির্বাচিত পেমেন্ট মাধ্যমটি বর্তমানে সক্রিয় নয়।",
         400
+      );
+    }
+    if (msg.includes("INVALID_AGE_CATEGORY")) {
+      throw new MockStoreError(
+        "INVALID_AGE_CATEGORY",
+        "বয়সভিত্তিক ফি ক্যাটাগরি সঠিক নয়।",
+        400
+      );
+    }
+    if (msg.includes("INVALID_TICKET_SELECTION") || msg.includes("PARTICIPANTS_REQUIRED")) {
+      throw new MockStoreError(
+        "INVALID_TICKET_SELECTION",
+        "অংশগ্রহণকারী ও টিকিট নির্বাচনের সংখ্যা সঠিক নয়।",
+        400
+      );
+    }
+    const isRpcMissing =
+      (rpcErr as { code?: string })?.code === "PGRST202" ||
+      msg.includes("Could not find the function");
+    if (!isRpcMissing) {
+      throw new MockStoreError(
+        "REGISTRATION_DB_ERROR",
+        `নিবন্ধন সংরক্ষণে ডাটাবেজ ত্রুটি হয়েছে (${msg})। অনুগ্রহ করে সর্বশেষ মাইগ্রেশন (032) প্রয়োগ করা আছে কিনা যাচাই করুন।`,
+        500
       );
     }
   }
@@ -991,15 +1031,32 @@ export async function sbUpdateRegistrationStatus(
     const partIds = (parts || []).map((p) => p.id);
 
     if (partIds.length > 0) {
+      const { data: oldQrs } = await supabase
+        .from("qr_tokens")
+        .select("id")
+        .in("participant_id", partIds);
+
       await Promise.all([
         supabase
           .from("tickets")
-          .update({ status: "REVOKED", revoked_reason: reason || status, revoked_at: now })
+          .update({
+            status: "REVOKED",
+            public_ticket_code: null,
+            revoked_reason: reason || status,
+            revoked_at: now,
+          })
           .in("participant_id", partIds),
-        supabase
-          .from("qr_tokens")
-          .update({ status: "REVOKED", revoked_at: now })
-          .in("participant_id", partIds),
+        ...(oldQrs || []).map((qrRow) =>
+          supabase
+            .from("qr_tokens")
+            .update({
+              status: "REVOKED",
+              token_hash: `RETIRED:${qrRow.id}`,
+              token_value: null,
+              revoked_at: now,
+            })
+            .eq("id", qrRow.id)
+        ),
       ]);
 
       const { data: slots } = await supabase

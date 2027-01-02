@@ -1581,15 +1581,27 @@ export async function revokeParticipantTicket(
   }
 
   const now = new Date().toISOString();
+  const { data: oldQrs } = await supabase
+    .from("qr_tokens")
+    .select("id")
+    .eq("participant_id", participantId);
+
   await Promise.all([
     supabase
       .from("tickets")
-      .update({ status: "REVOKED", revoked_reason: reason, revoked_at: now })
+      .update({ status: "REVOKED", public_ticket_code: null, revoked_reason: reason, revoked_at: now })
       .eq("participant_id", participantId),
-    supabase
-      .from("qr_tokens")
-      .update({ status: "REVOKED", revoked_at: now })
-      .eq("participant_id", participantId),
+    ...(oldQrs || []).map((qrRow) =>
+      supabase
+        .from("qr_tokens")
+        .update({
+          status: "REVOKED",
+          token_hash: `RETIRED:${qrRow.id}`,
+          token_value: null,
+          revoked_at: now,
+        })
+        .eq("id", qrRow.id)
+    ),
   ]);
 
   const { data: inv } = await supabase
